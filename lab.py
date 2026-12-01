@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Run the portable world generator and its local atlas with Godot and Python 3."""
+"""Run the portable world generator and its local atlas with the native Iter Worldgen engine."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from studio.art import capture, catalog, compose
@@ -48,7 +47,7 @@ class AtlasHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path not in ("/sample", "/api/v1/sample", "/api/v1/compose", "/api/v1/capture", "/api/v1/compare", "/api/v1/inspect", "/api/v1/plate"):
+        if path not in ("/sample", "/api/v1/sample", "/api/v1/compose", "/api/v1/capture", "/api/v1/compare", "/api/v1/inspect", "/api/v1/plate", "/api/v1/volume"):
             self.send_error(404)
             return
         origin = self.headers.get("Origin")
@@ -85,6 +84,12 @@ class AtlasHandler(BaseHTTPRequestHandler):
             if path in ("/sample", "/api/v1/sample"):
                 result = host.encoded_fields(*args)
                 self.send(200, result, "application/json", compressed=True)
+            elif path == "/api/v1/volume":
+                if request.keys() - {"recipe","bottom","top","vertical_pitch","cycles"} or "recipe" not in request:
+                    raise ValueError("Supply a recipe and voxel export bounds")
+                with host.lock:
+                    result = host.invoke([host.binary, "volume"], dict(request, backend=host.backend))
+                self.send(200, result, "application/octet-stream")
             elif path == "/api/v1/inspect":
                 result = inspect(host.fields(*args), request.get("probes", []))
                 self.send(200, json.dumps(result).encode(), "application/json")
@@ -145,6 +150,13 @@ def main():
             cmd.add_argument("--palette", choices=catalog()["palettes"], default="lichen")
             cmd.add_argument("--azimuth", type=int, default=35)
             cmd.add_argument("--exaggeration", type=float, default=2.4)
+    volume = commands.add_parser("volume", help="Export a material volume in NRRD format")
+    volume.add_argument("--recipe", type=Path, required=True)
+    volume.add_argument("--out", type=Path, required=True)
+    volume.add_argument("--bottom", type=float, default=-128)
+    volume.add_argument("--top", type=float, default=256)
+    volume.add_argument("--vertical-pitch", type=float, default=4)
+    volume.add_argument("--cycles", type=int, default=-1)
     args = parser.parse_args()
     if args.mode == "capture":
         recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
@@ -161,36 +173,39 @@ def main():
         recipe = compose(motif, args.variation, args.x, args.z, args.radius, args.bearing, args.intensity, args.duration, args.substrate)
         args.out.write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return
-    with TemporaryDirectory(prefix="world-atlas-") as directory:
-        host = Host(Path(directory), args.model_dir)
-        if args.mode == "compare":
-            recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
-            print(json.dumps(host.compare(recipe, args.start, args.end, args.focus), indent=2))
-            return
-        if args.mode == "check":
-            host.run("--quit-after", "2", "--script", "res://worldgen/checks/sculpt_grid.gd")
-            print("Terrain checks passed.")
-            return
-        if args.mode == "mcp":
-            from studio.agent import serve
-            serve(host)
-            return
-        if args.mode == "plate":
-            recipe = json.loads(args.recipe.read_text(encoding="utf-8")) if args.recipe else None
-            args.out.write_bytes(host.plate(recipe, args.focus, args.cycles, args.palette, args.azimuth, args.exaggeration))
-            return
-        if args.mode == "chart":
-            recipe = json.loads(args.recipe.read_text(encoding="utf-8")) if args.recipe else None
-            args.out.write_text(chart(host.fields(recipe, args.focus, args.cycles)), encoding="utf-8")
-            return
-        if args.mode == "sample":
-            host.export(args.recipe.resolve() if args.recipe else None, args.focus, args.out.resolve(), args.cycles)
-            return
-        with ThreadingHTTPServer(("127.0.0.1", args.port), AtlasHandler) as server:
-            server.host = host
-            print(f"Iter Worldgen · http://127.0.0.1:{server.server_port}", flush=True)
-            server.serve_forever()
-
+    host = Host(args.model_dir)
+    if args.mode == "volume":
+        recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
+        args.out.write_bytes(host.invoke([host.binary, "volume"], dict(recipe=recipe.get("recipe", recipe),
+            cycles=args.cycles, bottom=args.bottom, top=args.top, vertical_pitch=args.vertical_pitch, backend=host.backend)))
+        return
+    if args.mode == "compare":
+        recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
+        print(json.dumps(host.compare(recipe, args.start, args.end, args.focus), indent=2))
+        return
+    if args.mode == "check":
+        subprocess.run(["cargo", "test", "--locked", "--manifest-path", PACKAGE / "Cargo.toml", "--target-dir", PACKAGE / ".build"], check=True)
+        print("Terrain checks passed.")
+        return
+    if args.mode == "mcp":
+        from studio.agent import serve
+        serve(host)
+        return
+    if args.mode == "plate":
+        recipe = json.loads(args.recipe.read_text(encoding="utf-8")) if args.recipe else None
+        args.out.write_bytes(host.plate(recipe, args.focus, args.cycles, args.palette, args.azimuth, args.exaggeration))
+        return
+    if args.mode == "chart":
+        recipe = json.loads(args.recipe.read_text(encoding="utf-8")) if args.recipe else None
+        args.out.write_text(chart(host.fields(recipe, args.focus, args.cycles)), encoding="utf-8")
+        return
+    if args.mode == "sample":
+        host.export(args.recipe.resolve() if args.recipe else None, args.focus, args.out.resolve(), args.cycles)
+        return
+    with ThreadingHTTPServer(("127.0.0.1", args.port), AtlasHandler) as server:
+        server.host = host
+        print(f"Iter Worldgen · http://127.0.0.1:{server.server_port}", flush=True)
+        server.serve_forever()
 
 if __name__ == "__main__":
     try:

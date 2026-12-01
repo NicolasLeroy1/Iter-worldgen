@@ -1,4 +1,6 @@
 const operations = {
+  flood: ["Crue", "Une source alimente la nappe. L’eau se répartit entre les cellules suivant la hauteur de sa surface libre."],
+  karst: ["Dissolution karstique", "L’eau dissout une galerie suivant le lit de roche. Une voûte assez mince finit par s’ouvrir."],
   fault: ["Rupture tectonique", "Le front avance suivant l’azimut. La lèvre droite monte, la gauche s’affaisse et les deux conservent leurs dépôts."],
   ward: ["Rempart de houle", "La houle arrache le fond au large. Devant l’enceinte, elle ralentit et dépose une levée en croissant."],
   vent: ["Bouche éruptive", "La bouche migre le long d’une fissure. Les coulées suivent les pentes et se figent. À la pulsation suivante, leurs levées dévient la lave."],
@@ -10,8 +12,8 @@ const operations = {
 const el = id => document.getElementById(id);
 const label = kind => operations[kind][0];
 const number = n => Math.round(n).toLocaleString("fr-FR");
-const localOnly = kind => kind === "vent" || kind === "resonance" || kind === "ward" || kind === "fault";
-const directed = kind => kind === "vent" || kind === "wind" || kind === "ward" || kind === "fault";
+const localOnly = kind => kind === "flood" || kind === "vent" || kind === "resonance" || kind === "ward" || kind === "fault" || kind === "karst";
+const directed = kind => kind === "vent" || kind === "wind" || kind === "ward" || kind === "fault" || kind === "karst";
 
 export function sculptEditor({commit, preview, probe, redraw, status, download}) {
   let passes = [], budgets = [], selected = 0, placing = false, drafting = false;
@@ -165,7 +167,8 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
   el("timeline").onchange = () => preview(Number(el("timeline").value));
   return {
     append(steps) { return edit([...passes,...steps],passes.length); },
-    sync(recipe, measured, tick, reset) {
+    sync(recipe, measured, tick, reset, allowed) {
+      for (const option of el("op-kind").options) option.hidden = option.disabled = Boolean(allowed && !allowed.includes(option.value));
       if (reset) {undo = []; redo = []; selected = 0;}
       passes = recipe.passes || [];
       budgets = measured.budgets;
@@ -176,9 +179,9 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
       clock(el("timeline").value);
       const b = budgets.at(-1);
       const stage = passes[budgets.length - 1]?.caption || (b && label(b.kind));
-      const metric = b?.kind === "fault" ? "soulevés" : b?.kind === "vent" ? "apportés" : "déplacés";
-      el("budget").textContent = b ? stage+" · "+number(b.uplift_m3 ?? (b.kind==="vent"?b.added_m3:b.moved_m3))+" m³ "+metric : "Substrat initial";
-      el("budget").title = b ? "Écart du bilan volumique "+b.balance_m3.toFixed(2)+" m³, sur "+b.cells+" cellules actives." : "";
+      const metric = b?.kind === "flood" ? "d’eau reçus" : b?.kind === "karst" ? "dissous" : b?.kind === "fault" ? "soulevés" : b?.kind === "vent" ? "apportés" : "déplacés";
+      el("budget").textContent = b ? stage+" · "+number(b.water_added_m3 ?? b.dissolved_m3 ?? b.uplift_m3 ?? (b.kind==="vent"?b.added_m3:b.moved_m3))+" m³ "+metric : "Substrat initial";
+      el("budget").title = b ? b.cells+" cellules actives"+(b.balance_m3 != null ? " · Écart du bilan "+(b.water_balance_m3 ?? b.balance_m3).toFixed(2)+" m³" : "") : "";
     },
     marker() {
       if(el("sculpt-page").hidden || el("op-scope").value!=="local")return null;
@@ -189,7 +192,7 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
     place(p) {
       if (!placing || el("sculpt-page").hidden) return false;
       const [x,z] = p.map(Math.round);
-      if (Math.max(Math.abs(x),Math.abs(z))>4096) {status("Centre hors du domaine de la recette."); return true;}
+      if (Math.max(Math.abs(x),Math.abs(z))>Number(el("op-x").max)) {status("Centre hors du domaine de la recette."); return true;}
       el("op-x").value=x; el("op-z").value=z;
       placeMode(false);redraw();return true;
     }

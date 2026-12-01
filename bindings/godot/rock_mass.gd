@@ -2,7 +2,8 @@ extends RefCounted
 ## A finite deposit in the island's density field. Each vertical run stores a lower
 ## contact, an upper contact and a signed lateral distance. Empty space costs one
 ## column, irrespective of its depth. Only cells crossing a contact get a vertex.
-const Surge = preload("res://worldgen/processes/frozen_surge.gd")
+const Native = preload("native_engine.gd")
+const Surge = preload("res://worldgen/bindings/godot/frozen_surge.gd")
 const CORNERS := [Vector3i(0,0,0),Vector3i(1,0,0),Vector3i(0,1,0),Vector3i(1,1,0),Vector3i(0,0,1),Vector3i(1,0,1),Vector3i(0,1,1),Vector3i(1,1,1)]
 const EDGES := [0,1, 2,3, 4,5, 6,7, 0,2, 1,3, 4,6, 5,7, 0,4, 1,5, 2,6, 3,7]
 const AXES := [Vector3i.RIGHT,Vector3i.UP,Vector3i.BACK]
@@ -31,44 +32,23 @@ func build(area: Rect2, spacing: float, stone: int, column_at: Callable, sea_lev
 	for z in rows:
 		for x in width:
 			var p := bounds.position+Vector2(x,z)*pitch
-			var run: Vector3 = column_at.call(p)
-			# Close every outer face, even when a recipe reaches the survey edge.
-			var edge := mini(mini(x,z),mini(width-1-x,rows-1-z))
-			run.z = minf(run.z,(edge-1)*pitch)
-			var i := z*width+x
-			columns[i] = run
-			if run.z < -pitch*2.0 or run.y<=run.x: continue
-			bottom[i] = floori(run.x/pitch)-1
-			var count := ceili(run.y/pitch)-bottom[i]+2
-			var values := PackedFloat32Array()
-			values.resize(count)
-			# Atmospheric and tidal erosion can only reach the exposed boundary.
-			# Weak tilted beds retreat behind harder ones, which can overhang the sea.
-			var dip := -0.19*p.x+0.11*p.y
-			var fracture := 1.0-smoothstep(0.06,0.65,absf(sin(p.x*0.153+p.y*0.081+0.62*sin(p.y*0.12))))
-			var bedding := 0.34 if stone==TerrainMaterial.Soil.CHALK else 0.56
-			for k in count:
-				var h := (bottom[i]+k)*pitch
-				var soft := smoothstep(-0.49,0.68,sin((h+dip)*bedding+0.83*sin(dip*0.41)))
-				var salt := exp(-pow((h-sea_level-1.6)/4.3,2))
-				var scour := soft*(1.4+3.1*fracture)+fracture*1.6+salt*4.4
-				var side := run.z-scour
-				var contact := minf(h-run.x,run.y-h)
-				values[k] = minf(side,contact)
-			profiles[i] = values
+			columns[z*width+x] = column_at.call(p)
+	var result := Native.request("rock", {"width":width,"height":rows,"pitch":pitch,"material":stone,"sea_level":sea_level,
+		"origin":[bounds.position.x,bounds.position.y],"columns":Marshalls.raw_to_base64(columns.to_byte_array())})
+	if result.is_empty(): return
+	columns = Marshalls.base64_to_raw(result.columns).to_vector3_array()
+	var spans := Marshalls.base64_to_raw(result.spans).to_int32_array()
+	var values := Native.field(result, "values")
+	for i in columns.size():
+		bottom[i] = spans[3*i]
+		profiles[i] = values.slice(spans[3*i+1],spans[3*i+1]+spans[3*i+2])
 
 ## Load travels sideways only through adjoining solid rock. Beyond the safe
 ## cantilever length, detached blocks fall onto the surveyed floor. The caller can
 ## reserve areas that must stay clear of debris.
 func settle_spans(floor_at: Callable, cleared: Callable, max_span: float) -> void:
-	var spans := PackedVector2Array()
-	var floors := PackedFloat32Array()
-	var distance := PackedInt32Array()
-	var front := PackedInt32Array()
-	spans.resize(columns.size())
-	floors.resize(columns.size())
-	distance.resize(columns.size())
-	distance.fill(-1)
+	var contacts := PackedVector3Array()
+	contacts.resize(columns.size())
 	for i in columns.size():
 		var profile := profiles[i]
 		var lo := INF
@@ -78,32 +58,22 @@ func settle_spans(floor_at: Callable, cleared: Callable, max_span: float) -> voi
 			var h := (bottom[i]+k)*pitch
 			lo=minf(lo,h)
 			hi=maxf(hi,h)
-		spans[i]=Vector2(lo,hi)
-		if not is_finite(lo): continue
-		var point := bounds.position+Vector2(i%width,i/width)*pitch
-		floors[i]=floor_at.call(point)
-		if lo<=floors[i]+pitch:
-			distance[i]=0
-			front.append(i)
-	var j := 0
-	while j<front.size():
-		var i := front[j]
-		j+=1
-		if (distance[i]+1)*pitch>max_span: continue
-		# The boundary has no occupied samples, so neighbours stay in bounds.
-		for offset: int in [-1,1,-width,width]:
-			var k := i+offset
-			if distance[k]>=0 or maxf(spans[i].x,spans[k].x)>minf(spans[i].y,spans[k].y): continue
-			distance[k]=distance[i]+1
-			front.append(k)
+		if is_finite(lo):
+			var p := bounds.position+Vector2(i%width,i/width)*pitch
+			contacts[i] = Vector3(lo, hi, floor_at.call(p))
+		else: contacts[i] = Vector3(1,0,0)
+	var result := Native.request("support", {"width":width,"height":rows,"pitch":pitch,"max_span":max_span,
+		"contacts":Marshalls.raw_to_base64(contacts.to_byte_array())})
+	if result.is_empty(): return
+	var drops := Native.field(result,"drop")
 	for i in columns.size():
-		if distance[i]>=0 or not is_finite(spans[i].x): continue
+		var drop := int(drops[i])
+		if drop == 0: continue
 		var point := bounds.position+Vector2(i%width,i/width)*pitch
 		if cleared.call(point):
 			profiles[i]=PackedFloat32Array()
 			columns[i]=Vector3(0,0,-pitch*2)
 		else:
-			var drop := ceili((spans[i].x-floors[i])/pitch)
 			bottom[i]-=drop
 			columns[i]-=Vector3(drop*pitch,drop*pitch,0)
 

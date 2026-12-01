@@ -1,0 +1,17 @@
+[package]
+name = "iter-worldgen"
+version = "0.2.0"
+edition = "2021"
+description = "Iterative material transport, terrain sculpting and landscape surveys"
+
+[features]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+wgpu = { version = "0.19", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", optional = true }
+glam = "0.29"

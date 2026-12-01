@@ -14,8 +14,8 @@ def number(value, low, high, name, integral=False):
     return int(value) if integral else value
 
 
-KINDS = {"vent", "ward", "resonance", "wind", "talus", "runoff", "fault"}
-LOCAL = {"vent", "ward", "resonance", "fault"}
+KINDS = {"vent", "ward", "resonance", "wind", "talus", "runoff", "fault", "karst", "flood"}
+LOCAL = {"vent", "ward", "resonance", "fault", "karst", "flood"}
 SUBSTRATES = ["Fond marin", "Côte à promontoires", "Terrasses fluviales"]
 
 
@@ -30,7 +30,7 @@ def validate_pass(op):
         raise ValueError("Unknown terrain process")
     if op.get("caption", "") != "":
         words(op["caption"], 80, "caption")
-    for field, low, high in (("x", -4096, 4096), ("z", -4096, 4096), ("cycles", 1, 48),
+    for field, low, high in (("x", -32768, 32768), ("z", -32768, 32768), ("cycles", 1, 48),
                              ("radius", 0, 1600), ("bearing", 0, 359)):
         number(op.get(field), low, high, field, True)
     number(op.get("strength"), 0.1, 8, "strength")
@@ -67,7 +67,7 @@ def capture(passes, title, event, trace, x=0, z=0, radius=550, bearing=0, palett
 
 
 def placement(x, z, radius, bearing):
-    return (number(x, -4096, 4096, "x", True), number(z, -4096, 4096, "z", True),
+    return (number(x, -32768, 32768, "x", True), number(z, -32768, 32768, "z", True),
             number(radius, 120, 1100, "radius", True), number(bearing, 0, 359, "bearing", True))
 
 
@@ -128,6 +128,18 @@ BUILTIN_MODELS = [
      "controls": [{"key": "uplift", "label": "Soulèvement (%)", "min": 50, "max": 180},
                   {"key": "steps", "label": "Cycles d’érosion", "min": 0, "max": 32}]},
 ]
+
+
+for model in BUILTIN_MODELS:
+    width, height, pitch = (193, 129, 12) if model["id"] == "workbench" else (193, 193, 32)
+    model["native_volume"] = True
+    model["operations"] = sorted(KINDS)
+    model["recipe"].update(width=width, height=height, pitch=pitch)
+    model["controls"].extend([
+        {"key":"width", "label":"Colonnes", "min":17, "max":513},
+        {"key":"height", "label":"Lignes", "min":17, "max":513},
+        {"key":"pitch", "label":"Maille (m)", "min":1, "max":64, "step":"any"},
+    ])
 
 
 def catalog(local_model=None):

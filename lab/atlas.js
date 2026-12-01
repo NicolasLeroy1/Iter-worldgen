@@ -23,6 +23,7 @@ const layers = {
   rain: ["Pluies", "Faible", "#e8d596,#346f78", "Forte"],
   ash: ["Retombées", "0 m", "#9dbbb0,#704f53", "≥ 2 m"]
 };
+layers.water = ["Eau libre", "Sec", "#e6dfc6,#2a6890", "Eau profonde"];
 layers.erosion = ["Érosion", "Dépôt", "#ac8768,#d9cc98,#605258", "Incision"];
 layers.sculpt = ["Décapage et dépôt", "Perte", "#985d48,#e2dec7,#387c78", "Gain · dernière opération"];
 const model = () => data?.model;
@@ -46,7 +47,7 @@ function status(message) {
 }
 function lock(value) {
   busy = value;
-  for (const id of ["ingredients", "edit", "focus", "open", "save", "print", "cut", "dem", "timeline", "model", "sculpt-edit", "story-edit"]) $(id).disabled = value || !data && id !== "open";
+  for (const id of ["ingredients", "edit", "focus", "open", "save", "print", "cut", "dem", "volume", "timeline", "model", "sculpt-edit", "story-edit"]) $(id).disabled = value || !data && id !== "open";
   if (!$("story-page").hidden && !artist?.canPrint()) $("print").disabled = true;
   $("settings").setAttribute("aria-busy", String(value));
 }
@@ -78,6 +79,7 @@ function redraw() {
   }) + " m d’incision nette" : "Massif";
   if (layer === "soil") $("point-name").textContent = zone ? ["Limon", "Sable", "Argile", "Tourbe", "Gravier", "Craie", "Basalte", "Argilite", "Grès", "Glace de mer", "Limon cendreux"][soil] : "Fond marin";
   if (model()==="workbench" && layer!=="soil") $("point-name").textContent=data.elevation[i]>0?"Terre émergée":"Fond marin";
+  if (layer==="water") $("point-name").textContent=data.water[i].toLocaleString("fr",{maximumFractionDigits:2})+" m d’eau";
   if (layer==="sculpt") $("point-name").textContent=(data.sculpt[i]>0?"+":"")+data.sculpt[i].toLocaleString("fr",{maximumFractionDigits:2})+" m";
   profile($("profile"), data, i);
 }
@@ -95,7 +97,7 @@ function lightMap() {
   }
   if (layer === "soil") ramp.style.background = "linear-gradient(90deg,#ead8a3 25%,#c7916d 25% 50%,#786f56 50% 75%,#787985 75%)";
   for (const b of $("layers").children) {
-    b.hidden = b.dataset.layer === "erosion" ? !isMassif() : b.dataset.layer === "soil" && isMassif();
+    b.hidden = b.dataset.layer === "water" ? !data?.water : b.dataset.layer === "erosion" ? !isMassif() : b.dataset.layer === "soil" && isMassif();
     b.setAttribute("aria-pressed", String(b.textContent === name));
   }
   if (data) raster = paint(data, layer, Number($("light").value), models.get(model())?.habitats);
@@ -112,7 +114,37 @@ for (const [id, [name]] of Object.entries(layers)) {
   $("layers").append(b);
 }
 $("light").onchange = lightMap;
+const minerals = ["loam","sand","clay","peat","gravel","chalk","basalt","mudstone","sandstone","sea_ice","ash_loam"];
+const mineralNames = ["Limon","Sable","Argile","Tourbe","Gravier","Craie","Basalte","Argilite","Grès","Glace de mer","Limon cendreux"];
+let materialEdits = {};
+minerals.forEach((key,i) => $("material-id").add(option(mineralNames[i],key)));
+function showMaterial() {
+  const key = $("material-id").value, values = materialEdits[key];
+  $("material-custom").checked = Boolean(values);
+  for (const id of ["cohesion","weathering"]) {
+    $(id).disabled = !values;
+    $(id).value = values?.[id] ?? "";
+    $(id).placeholder = "Valeur du substrat";
+  }
+}
+$("material-id").onchange = showMaterial;
+$("material-custom").onchange = () => {
+  const key = $("material-id").value;
+  if ($("material-custom").checked) materialEdits[key] = {cohesion:0.5,weathering:1};
+  else delete materialEdits[key];
+  showMaterial();
+};
+for (const id of ["cohesion","weathering"]) $(id).oninput = () => {
+  materialEdits[$("material-id").value][id] = $(id).valueAsNumber;
+};
 function formFromRecipe() {
+  materialEdits = structuredClone(recipe.materials || {});
+  $("material-panel").hidden = $("volume").hidden = !models.get(model()).native_volume;
+  for (const id of ["op-x","op-z"]) {
+    $(id).max = models.get(model()).coordinate_limit || 32768;
+    $(id).min = -Number($(id).max);
+  }
+  showMaterial();
   $("variation").value = recipe.variation;
   $("model").value = model();
   const container = $("dials");
@@ -125,7 +157,7 @@ function formFromRecipe() {
       field.type = "number";
       field.min = control.min;
       field.max = control.max;
-      field.step = 1;
+      field.step = control.step || 1;
       field.required = true;
     }
     field.dataset.key = control.key;
@@ -138,6 +170,10 @@ function formFromRecipe() {
 function collect() {
   const next = structuredClone(recipe);
   next.variation = $("variation").valueAsNumber;
+  if (models.get(model()).native_volume) {
+    if (Object.keys(materialEdits).length) next.materials = structuredClone(materialEdits);
+    else delete next.materials;
+  }
   for (const field of $("dials").querySelectorAll("[data-key]")) {
     next[field.dataset.key] = Number(field.value);
   }
@@ -217,14 +253,14 @@ async function load(next, targetFocus, reference = false, tick = -1, reset = fal
     openModels.set(model(), {recipe, focus, tick});
     if (recenter || cell(data, point) < 0) {
       const pin = data.regions[Math.max(0, focus)];
-      point = pin ? [pin.x, pin.z] : isMassif() ? [0,-1300] : [0,0];
+      point = pin ? [pin.x, pin.z] : isMassif() && cell(data,[0,-1300]) >= 0 ? [0,-1300] : [0,0];
     }
     $("focus").replaceChildren(option("Tout le terrain", -1), ...data.regions.map((pin, i) => option(pin.name, i)));
     $("focus").closest("label").hidden = !data.regions.length;
     $("focus").value = String(focus);
-    if (isMassif() && layer === "soil" || !isMassif() && layer === "erosion") layer = "relief";
+    if (layer === "water" && !data.water || isMassif() && layer === "soil" || !isMassif() && layer === "erosion") layer = "relief";
     $("area-name").textContent = focus < 0 ? (recipe.title || models.get(model()).label) : data.regions[focus].name;
-    editor.sync(recipe,data,tick,reset||changedModel);
+    editor.sync(recipe,data,tick,reset||changedModel,models.get(model()).operations);
     formFromRecipe();
     updateTools();
     lightMap();
@@ -233,7 +269,7 @@ async function load(next, targetFocus, reference = false, tick = -1, reset = fal
     return true;
   } catch (error) {
     status(error.message || "Calcul interrompu.");
-    if (data) editor.sync(recipe,data,playhead,false);
+    if (data) editor.sync(recipe,data,playhead,false,models.get(model()).operations);
     $("focus").value = String(focus);
     if (data) $("model").value = model();
     return false;
@@ -290,7 +326,8 @@ async function clickAt(p) {
     return;
   }
   const added = eventAt(p);
-  if (Math.abs(added.x) > 4096 || Math.abs(added.z) > 4096) {
+  const limit = models.get(model()).coordinate_limit || 32768;
+  if (Math.abs(added.x) > limit || Math.abs(added.z) > limit) {
     status("Placez la source dans les limites du relevé régional (±4 096 m).");
     return;
   }
@@ -407,7 +444,7 @@ function panel(name) {
 for (const id of ["story","sculpt","world"]) $("tab-"+id).onclick=()=>panel(id);
 $("dem").onclick=()=>{
   // ESRI ASCII Grid stores north first. GIS northing is the negative of world Z.
-  const key={relief:"elevation",soil:"cover",rain:"rain",ash:"ash",erosion:"erosion",sculpt:"sculpt"}[layer];
+  const key={relief:"elevation",soil:"cover",rain:"rain",water:"water",ash:"ash",erosion:"erosion",sculpt:"sculpt"}[layer];
   const rows=["ncols "+data.width,"nrows "+data.height,"xllcorner "+data.origin[0],
     "yllcorner "+(-data.origin[1]-data.height*data.pitch),"cellsize "+data.pitch,"NODATA_value -9999"];
   for(let y=0;y<data.height;y++){
@@ -419,6 +456,31 @@ $("dem").onclick=()=>{
     rows.push(row.join(" "));
   }
   download(new Blob([rows.join("\n")+"\n"],{type:"text/plain"}),model()+"-"+layer+".asc");
+};
+function volumeSettings() {
+  return {bottom:$("volume-bottom").valueAsNumber,top:$("volume-top").valueAsNumber,vertical_pitch:$("volume-pitch").valueAsNumber};
+}
+function volumeSize() {
+  const {bottom,top,vertical_pitch:step} = volumeSettings();
+  const levels = Math.ceil((top-bottom)/step), size = levels*data.width*data.height;
+  $("volume-size").textContent = size > 0 ? data.width+" × "+levels+" × "+data.height+" · "+(size/1048576).toFixed(1)+" Mio" : "Choisissez une tranche verticale.";
+  $("save-volume").disabled = !(size > 0 && size <= 64*1048576);
+}
+$("volume").onclick = () => {volumeSize(); $("volume-dialog").showModal();};
+$("volume-form").oninput = volumeSize;
+$("cancel-volume").onclick = () => $("volume-dialog").close();
+$("volume-form").onsubmit = async e => {
+  e.preventDefault();
+  $("save-volume").disabled = true;
+  try {
+    const payload = {recipe:structuredClone(recipe),cycles:playhead,...volumeSettings()};
+    if (before) delete payload.recipe.events;
+    const resp = await fetch("/api/v1/volume",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    if (!resp.ok) throw Error(await resp.text());
+    download(await resp.blob(),model()+"-materials.nrrd");
+    $("volume-dialog").close();
+  } catch (error) {$("volume-size").textContent = error.message;}
+  finally {$("save-volume").disabled = false;}
 };
 new ResizeObserver(redraw).observe(map);
 lightMap();

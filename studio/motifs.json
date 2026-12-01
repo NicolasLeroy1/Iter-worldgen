@@ -70,5 +70,15 @@
         "strength": 1.4
       }
     ]
+  },
+  {
+    "id":"hollow-spring", "title":"La source sous la craie", "palette":"porcelaine", "substrate":1,
+    "event":"L’eau d’une source captive a rongé le promontoire. À la fonte, le versant s’est rempli de petits lacs.",
+    "trace":"En coupe, suivre les vides sous la crête. En surface, la crue s’attarde dans les creux de la roche dissoute.",
+    "steps":[
+      {"kind":"fault","caption":"Le soulèvement du promontoire","along":0,"across":0,"reach":0.9,"turn":55,"cycles":16,"strength":3.4},
+      {"kind":"karst","caption":"La source creuse le lit de craie","along":-0.18,"across":0,"reach":0.56,"turn":62,"cycles":32,"strength":5.6},
+      {"kind":"flood","caption":"La fonte remplit les dépressions","along":-0.20,"across":0,"reach":0.39,"turn":0,"cycles":16,"strength":1.8}
+    ]
   }
 ]

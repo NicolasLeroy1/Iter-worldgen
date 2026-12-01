@@ -2,7 +2,7 @@ extends RefCounted
 ## One replaceable, data-only snapshot. Every recipe can regenerate its own
 ## field when the input fingerprint, format or payload digest differs.
 const FILE := "user://iter-frozen-surge.bin"
-const FORMAT := 2
+const FORMAT := 3
 const RECORD := 6*8 # six diagnostic numbers, followed by raw float grids
 
 static func digest(data: PackedByteArray) -> PackedByteArray:

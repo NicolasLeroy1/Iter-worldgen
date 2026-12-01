@@ -3,7 +3,7 @@ extends RefCounted
 ## the pressure; the open edges absorb it. Cyclic strain fatigues weak cells.
 const WIDTH := 81
 const STEP := 6.0
-const COURANT := 0.57
+const Native = preload("native_engine.gd")
 var reflector: Vector2
 var normal: Vector2
 var strike: Vector2
@@ -13,17 +13,8 @@ var fatigue := PackedFloat32Array()
 func build(centre: Vector2, well: Vector2, wall: Vector2, wavelength: float, seams: FastNoiseLite) -> void:
 	origin = centre-Vector2.ONE*(WIDTH-1)*STEP*0.5
 	var count := WIDTH*WIDTH
-	var old := PackedFloat32Array()
-	var pressure := PackedFloat32Array()
-	var next := PackedFloat32Array()
 	var stiffness := PackedFloat32Array()
-	var damping := PackedFloat32Array()
-	old.resize(count)
-	pressure.resize(count)
-	next.resize(count)
 	stiffness.resize(count)
-	damping.resize(count)
-	fatigue.resize(count)
 	reflector=wall
 	normal=well.direction_to(wall)
 	strike=centre.direction_to(well)
@@ -33,29 +24,9 @@ func build(centre: Vector2, well: Vector2, wall: Vector2, wavelength: float, sea
 		var seam := seams.get_noise_2d(p.x,p.y)
 		stiffness[i] = 0.70+0.15*seam+0.18*rib_strength(p,seam)
 		if wall_margin(p,seam)>0: stiffness[i]=0
-		var rim := mini(mini(i%WIDTH,WIDTH-1-i%WIDTH),mini(i/WIDTH,WIDTH-1-i/WIDTH))
-		damping[i] = 0.007+0.23*(1.0-smoothstep(1,9,rim))
-	var phase_step := TAU*STEP*COURANT/wavelength
-	for tick in 176:
-		for y in range(1,WIDTH-1):
-			for x in range(1,WIDTH-1):
-				var i := y*WIDTH+x
-				var k := stiffness[i]
-				if k==0: continue
-				var here := pressure[i]
-				# A rigid interface allows no normal displacement.
-				var flux := minf(k,stiffness[i-1])*(pressure[i-1]-here)+minf(k,stiffness[i+1])*(pressure[i+1]-here)
-				flux += minf(k,stiffness[i-WIDTH])*(pressure[i-WIDTH]-here)+minf(k,stiffness[i+WIDTH])*(pressure[i+WIDTH]-here)
-				var velocity := (here-old[i])*(1.0-damping[i])
-				next[i] = here+velocity+COURANT*COURANT*flux
-				if tick>45: fatigue[i] += velocity*velocity
-		next[source.y*WIDTH+source.x] += sin(tick*phase_step)*smoothstep(0,9,tick)
-		var swap := old
-		old=pressure
-		pressure=next
-		next=swap
-	for i in count:
-		fatigue[i] = 1.0-exp(-fatigue[i]*(1.18-stiffness[i])*3.1)
+	var result := Native.request("acoustic", {"width":WIDTH,"height":WIDTH,"pitch":STEP,"cycles":176,
+		"source":[source.x,source.y],"wavelength":wavelength,"stiffness":Marshalls.raw_to_base64(stiffness.to_byte_array())})
+	if not result.is_empty(): fatigue = Native.field(result, "fatigue")
 
 ## Narrow hard bands alternate with jointed slate across the tilted bed.
 func rib_strength(p: Vector2, seam: float) -> float:

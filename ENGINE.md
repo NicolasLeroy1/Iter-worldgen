@@ -4,14 +4,14 @@
 
 | Model | Initial ground and editable domain |
 | --- | --- |
-| Workbench | A 193 × 129 grid at 12 m spacing. Integer `substrate` selects submerged seabed (0, default), a shelf of chalk and mudstone (1), or fluvial terraces with clay and sandstone (2). The starter replays three vents, a resonance front, runoff and talus. Clearing the sequence exposes the starting bed. Islands can emerge anywhere within the working domain. |
-| Massif | Uplift and 0–32 cycles of stream erosion and slope transport on a 32 m grid. Additional operations act on the resulting mountain. Net incision compares the final surface to the original uplift and fallout. |
+| Workbench | Defaults to 193 × 129 samples at 12 m spacing. Integer `substrate` selects submerged seabed (0, default), a shelf of chalk and mudstone (1), or fluvial terraces with clay and sandstone (2). The starter replays three vents, a resonance front, runoff and talus. Clearing the sequence exposes the starting bed. Islands can emerge anywhere within the working domain. |
+| Massif | Uplift and 0–32 cycles of stream erosion and slope transport on a default 193 × 193 grid at 32 m spacing. Additional operations act on the resulting mountain. Net incision compares the final surface to the original uplift and fallout. |
 
-The workbench and massif are development models. A portable sequence uses metre coordinates in the destination model. The same source can meet different rock or fall outside the active ground.
+Both models accept `width` and `height` of 17–513 samples and a floating-point `pitch` of 1–64 metres. Physical extent is sample count × pitch on each axis. North is decreasing Z. The studio exposes these controls under **Climat**. The material panel sets per-recipe `cohesion` (0–1) and `weathering` (0–4) on a named parent rock. For example, `"materials":{"chalk":{"cohesion":0.38,"weathering":1.8}}` makes chalk easier to dissolve. `iter-worldgen info` lists the stable material names and the executable's capabilities.
 
 ## Iterative operations
 
-`SculptGrid.configure` takes the world position of the northwest sample centre, grid dimensions, spacing, substrate (height, cohesion, moisture/weathering supply), an active mask, ash thickness and an erosion floor. The outermost sample ring guards neighbour reads. `replay` applies typed `SculptPass` operations in order. Transfers read the relief at the start of the cycle and settle before the next cycle. Each cell tracks the parent rock removed, the cooled lava, the mobile deposit and its ash fraction.
+The Rust crate owns the sampled substrate, displaced bed, cooled lava, mobile sediment, ash tracer, water depth and cavity intervals. Both built-in recipes and a host-supplied bank call `process::replay`. Each transport cycle reads a snapshot and settles transfers before the next cycle. An inactive outer ring closes the bank. Cell fields are float32. Reported volume sums use float64. The flood solver can dispatch its flux and gather steps to wgpu. The other processes execute on CPU.
 
 | Operation | Rule per cycle |
 | --- | --- |
@@ -22,6 +22,8 @@ The workbench and massif are development models. A portable sequence uses metre 
 | `resonance` | An expanding magical front loosens material in a moving annulus and pushes it outward. |
 | `ward` | A surge carries erodible rock and loose deposits toward the exposed arc of a circular ward. Transport slows against the rim. The shielded interior stays undisturbed. Bearing points toward the incoming sea. |
 | `fault` | A rupture front travels along the strike. The block on the right rises and the left subsides, carrying their lava and loose cover with them. The budget reports uplift and subsidence separately from transported sediment. |
+| `flood` | Add water near a source. Neighbouring columns exchange water according to their free-surface heights. The closed domain retains the supplied volume. Inspect depth in **Eau libre**. |
+| `karst` | Moisture dissolves a winding underground seam along strike. Rock properties determine the rate. Cavities merge and thin roofs can break through. Use the section view to see a surviving roof. |
 
 An optional `chapter` groups adjacent operations under an artist’s title. An optional `caption` of up to 80 characters names the event behind a pass. A cycle is an authoring unit. Use up to 20 operations of 1–48 cycles each and 128 cycles total. Strength ranges from 0.1 to 8. Local radii range from 40 to 1,600 m. Zero radius covers the active domain for talus, runoff and wind. Bearings turn clockwise from north. This standalone recipe raises a fissure from the sea, then moves its debris with an outward spell.
 
@@ -45,23 +47,41 @@ A `terrain-motif` revision 1 document stores the event, visible trace, palette, 
 
 The sample command accepts a recipe or a JSON document containing it under `recipe`. Omit the recipe for the starter seabed. Focus −1 covers the model. A local model can expose named focus regions. `--cycles 0` samples the substrate before the editable sequence. A partial replay preserves the duration and phase of every operation.
 
-JSON supplies the recipe, origin, metres per sample, width and height. North is decreasing Z. The origin marks the northwest cell corner. Samples are cell centres in row-major order. Sparse sections also retain the lower and upper contacts of cooled lava beneath loose deposits. Elevation, relative rain supply, initial ashfall, last-operation elevation change (`sculpt`) and optional net erosion are base64 little-endian float32 arrays. Cover interleaves four bytes per cell for habitat, soil, moisture and canopy density. The massif uses only its land mask. Each operation budget reports executed cycles, affected domain size, added and transported volume in m³, and the residual of surface-volume change minus external supply. For a fault the residual also accounts for signed bed displacement. Transport counts each hop. Budgets cover the whole model even when inspecting one region.
+JSON supplies the recipe, origin, metres per sample, width and height. North is decreasing Z. The origin marks the northwest cell corner. Samples are cell centres in row-major order. Sparse sections also retain the lower and upper contacts of cooled lava beneath loose deposits. Elevation, relative rain supply, initial ashfall, last-operation elevation change (`sculpt`) and optional net erosion are base64 little-endian float32 arrays. Cover interleaves four bytes per cell for habitat, soil, moisture and canopy density. Native models fill the first two cover channels. `water` gives free water depth and `mobile_ash` gives current ash thickness. Each operation budget reports executed cycles, affected domain size, added and transported volume in m³, and the residual of solid-volume change against external supply. Void growth and dissolved rock are accounted for separately. For a fault the residual also accounts for signed bed displacement. Transport counts each hop. Budgets cover the whole model even when inspecting one region.
 
-Sparse section records contain five float32 values each for cell index, undisturbed bed elevation, interval bottom, interval top and material ID. A material of −1 cuts a cavity. Elevations use the model’s chart datum. Region focus gives a finer section through the same geography. The browser exports the selected numerical layer as an ASCII Grid (northing = −Z, soil as a material ID), or the displayed map as PNG.
+Sparse section records contain five float32 values each for cell index, local surface elevation, interval bottom, interval top and material ID. A material of −1 cuts a cavity. Elevations use the model’s chart datum. Region focus gives a finer section through the same geography. The browser exports the selected numerical layer as an ASCII Grid (northing = −Z, soil as a material ID), or the displayed map as PNG.
+
+## Native protocol
+
+Build with `cargo build --release --locked`. The library also exposes `protocol::simulate` for direct access to material columns and water, and `Grid::voxel` for sampling a solid. The CLI accepts `iter-worldgen COMMAND [input.json|-] [output|-]`. Input and output default to standard streams. Failures write to stderr and return a nonzero exit code.
+
+| Command | Input and output |
+| --- | --- |
+| `info` | Engine and protocol versions, material palette and compiled GPU support. |
+| `sample` | An object containing `recipe`, optional `cycles` and `backend`. Returns the survey. |
+| `volume` | The same request, with optional `bottom`, `top` and `vertical_pitch` in metres. Produces a raw uint8 NRRD in X, Y, Z order, with X fastest and Y upward. Air is 0 and solid IDs are the palette index plus one. The header includes origin, sample spacing and material names. Default vertical range is −128 to 256 m at 4 m spacing. Limit 64 Mi voxels. |
+| `bank` | `width`, `height`, `pitch`, northwest sample centre `origin:[x,z]`, erosion `floor`, `variation`, `passes` and optional `cycles`. Supply `bed` as triples of surface height, cohesion and rain supply in little-endian float32, `mask` as bytes and initial `ash` in float32. All binary fields use Base64. Returns surface, erosion, displacement, sediment, lava, ash, water, intervals and budgets. |
+| `ash`, `rain`, `coast` | Airborne parcels settle or leave the chart, moist air crosses a supplied DEM, and coastal storms move material between angular shore sections. The input structs live in [environment.rs](src/environment.rs) and [rain.rs](src/rain.rs). |
+| `acoustic` | Propagate a sustained source through a supplied stiffness field. Returns cumulative rock fatigue. |
+| `rock`, `support` | Sample stratified and tide-scoured contacts into sparse vertical density profiles and settle unsupported spans against a supplied floor. [Rock inputs](src/rock.rs) |
+| `surge` | Solve a 63 × 24 × 29 marker-and-cell tank with 7 m cells against a spherical boundary. Supply radius, incident direction, seed in `variation`, relief, strength and a Base64 float32 bed (63 × 29, X fastest). Returns frozen occupancy, contact load, run-up height, tracers and pressure diagnostics. [Tank geometry](src/surge.rs) |
+
+The recipe grid stores columns and sparse void intervals. It materializes a regular three-dimensional grid on export. The surge uses its own dense 3D tank. Chunk streaming, arbitrary volumetric brush edits and adaptive octrees are deferred.
+
+To accelerate floods, build with `cargo build --locked --release --features gpu --target-dir .build` and send `"backend":"gpu"`. For the studio, set `ITER_WORLDGEN_BIN` to that executable and `ITER_WORLDGEN_BACKEND=gpu`. A requested GPU flood reports an error if no compute adapter is available.
 
 ## Local terrain models
 
-A host application can embed the solvers under `res://worldgen/` and own its geography in a separate directory. Pass that directory to the studio with `--model-dir`, before the command, to mount one trusted local model at `res://terrain_model/`. The standalone host only mounts the engine and that directory. Restart it after editing the manifest.
-
-The directory contains `model.json` and `survey.gd`. The manifest supplies a unique `id`, a display `label` and a starter `recipe` whose `model` matches the ID. Optional `controls` edit integer recipe fields. Each declares a `key`, `label` and either `min`/`max` or a list of zero-indexed `choices`. Optional `habitats` declare a label and hex color for each cover index.
+Pass `--model-dir /path/to/model` before the studio command to register a trusted host model. Its manifest supplies a unique ID, label, starter recipe and provider path. Optional controls expose recipe fields, operations limit the process menu, and habitats supply map colours. Restart the studio after changing the local provider.
 
 ```json
 {
   "id": "uplands",
   "label": "Uplands",
-  "recipe": {"model":"uplands","revision":1,"variation":31,"uplift":100},
+  "provider": "survey.py",
+  "recipe": {"model":"uplands","variation":31,"uplift":100},
   "controls": [{"key":"uplift","label":"Uplift (%)","min":50,"max":180}]
 }
 ```
 
-Implement `static func sample(raw: Variant, focus: int, cycles: int) -> Dictionary` on a `RefCounted` script. Validate the recipe and focus before generating. Return an empty dictionary for unsupported input. On success, return the survey fields above, `model`, the complete normalized `recipe`, and `regions` and `places` arrays. A marker has `name`, `x` and `z`. The index in `regions` is the focus index. The built-in samplers show the field encodings and cycle budgets. HTTP and MCP clients select terrain by recipe. Model code is loaded only from the local launch configuration.
+The provider reads one JSON object with `recipe`, `focus`, `cycles` and `backend` from stdin and writes one survey to stdout. Python providers run under the studio interpreter. Other providers must be executable. The environment supplies the studio’s absolute `ITER_WORLDGEN_BIN`. Host code can send custom substrate to `bank`, invoke an environmental process or call the Rust crate. Provider filenames are resolved from the launch manifest. Recipes carry data. The optional [Godot bindings](bindings/godot) handle field transfer, cached queries and mesh construction.

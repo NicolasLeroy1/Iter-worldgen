@@ -1,7 +1,7 @@
 class_name MapWeatherEvent
 extends RefCounted
 ## A source of moisture or airborne sediment. Bearings turn clockwise from north.
-const Ash = preload("res://worldgen/processes/ash_transport.gd")
+const Ash = preload("res://worldgen/bindings/godot/ash_transport.gd")
 const KINDS := ["rain", "ash"]
 const LIMIT := 16
 const COORD_LIMIT := 4096
@@ -53,7 +53,10 @@ static func valid_list(records: Variant) -> bool:
 		if not valid(record): return false
 	return true
 
-func deposit_ash(ash: Ash) -> void:
+func ash_plumes() -> Array[Dictionary]:
 	var volume := PI * radius * radius * strength * 0.65
-	ash.deposit(origin, direction, volume * 0.38, radius * 0.55)
-	ash.deposit(origin, direction, volume * 0.62, radius * 2.4)
+	return [Ash.plume(origin, direction, volume * 0.38, radius * 0.55),
+		Ash.plume(origin, direction, volume * 0.62, radius * 2.4)]
+
+func deposit_ash(ash: Ash) -> void:
+	ash.deposit_many(ash_plumes())

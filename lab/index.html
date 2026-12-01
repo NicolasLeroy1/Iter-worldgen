@@ -57,6 +57,13 @@
       </label>
       <div id="dials">
       </div>
+      <details id="material-panel" hidden>
+       <summary>Propriétés des matériaux</summary>
+       <label>Matériau<select id="material-id"></select></label>
+       <label><input id="material-custom" type="checkbox">Modifier ce matériau</label>
+       <label>Cohésion<input id="cohesion" type="number" min="0" max="1" step="any"></label>
+       <label>Altérabilité<input id="weathering" type="number" min="0" max="4" step="any"></label>
+      </details>
       <button class="primary" type="submit">
        Calculer la carte
        <span>
@@ -120,8 +127,8 @@
       <p id="story-trace"></p>
       <form id="story-form">
        <div class="pair">
-        <label>Centre X (m)<input id="story-x" type="number" min="-4096" max="4096" value="0" required></label>
-        <label>Centre Z (m)<input id="story-z" type="number" min="-4096" max="4096" value="0" required></label>
+        <label>Centre X (m)<input id="story-x" type="number" min="-32768" max="32768" value="0" required></label>
+        <label>Centre Z (m)<input id="story-z" type="number" min="-32768" max="32768" value="0" required></label>
         <label>Rayon (m)<input id="story-radius" type="number" min="120" max="1100" value="550" required></label>
         <label>Azimut (°)<input id="story-bearing" type="number" min="0" max="359" value="0" required></label>
        </div>
@@ -180,8 +187,8 @@
        <label class="scope">Emprise<select id="op-scope"><option value="local">Locale</option><option value="all">Tout le domaine</option></select></label>
        <div id="local-scope">
         <div class="pair">
-         <label>Centre X (m)<input id="op-x" type="number" min="-4096" max="4096" required></label>
-         <label>Centre Z (m)<input id="op-z" type="number" min="-4096" max="4096" required></label>
+         <label>Centre X (m)<input id="op-x" type="number" min="-32768" max="32768" required></label>
+         <label>Centre Z (m)<input id="op-z" type="number" min="-32768" max="32768" required></label>
         </div>
         <button id="op-place" type="button" aria-pressed="false">⌖ Placer sur la carte</button>
        </div>
@@ -223,7 +230,7 @@
      </div>
      <div id="layers">
      </div>
-     <div class="map-exports"><button disabled id="dem" title="Grille ASCII en mètres, importable dans un SIG">Grille ASC ↓</button><button disabled="" id="print" title="Enregistrer la carte affichée en PNG">
+     <div class="map-exports"><button disabled hidden id="volume" title="Exporter les voxels et leurs matériaux">Volume 3D ↓</button><button disabled id="dem" title="Grille ASCII en mètres, importable dans un SIG">Grille ASC ↓</button><button disabled="" id="print" title="Enregistrer la carte affichée en PNG">
       Carte PNG ↓
      </button></div>
     </nav>
@@ -359,5 +366,13 @@
     Air · Les dépôts prennent la couleur de leur matériau.
    </p>
   </dialog>
+ <dialog id="volume-dialog"><form id="volume-form">
+ <h2>Volume de matériaux</h2>
+ <label>Altitude basse (m)<input id="volume-bottom" type="number" min="-32768" max="32768" step="any" value="-128" required></label>
+ <label>Altitude haute (m)<input id="volume-top" type="number" min="-32768" max="32768" step="any" value="256" required></label>
+ <label>Maille verticale (m)<input id="volume-pitch" type="number" min="0.125" max="256" step="any" value="4" required></label>
+ <p><output id="volume-size"></output></p>
+ <button type="button" id="cancel-volume">Fermer</button> <button type="submit" id="save-volume">Exporter NRRD ↓</button>
+ </form></dialog>
  </body>
 </html>

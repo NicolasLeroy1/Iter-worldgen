@@ -161,7 +161,7 @@ export function studio({current, open, append, status, download, registerModels,
     place(p) {
       if(el("story-page").hidden || view()!=="placement") return false;
       const [x,z]=p.map(Math.round);
-      if(Math.max(Math.abs(x),Math.abs(z))>4096) {status("Centre hors des limites de la recette.");return true;}
+      if(Math.max(Math.abs(x),Math.abs(z))>32768) {status("Centre hors des limites de la recette.");return true;}
       el("story-x").value=x;el("story-z").value=z;cost();return true;
     },
     exportPrint() {if(lastBlob) download(lastBlob,"iter-worldgen-"+el("plate-palette").value+".png");},

@@ -11,6 +11,7 @@ function bytes(s) {
 }
 export function unpack(data) {
   for (const key of ["elevation", "ash", "rain", "sections", "sculpt"]) data[key] = new Float32Array(bytes(data[key]).buffer);
+  if (data.water) data.water = new Float32Array(bytes(data.water).buffer);
   if (data.erosion) data.erosion = new Float32Array(bytes(data.erosion).buffer);
   data.cover = bytes(data.cover);
   return data;
@@ -62,6 +63,8 @@ export function paint(data, layer, bearing, habitats = []) {
     if (data.model === "massif") color = mix([162, 171, 126], [194, 179, 156], (height - 40) / 240);
     if (layer === "erosion") color = mix([220, 204, 154], data.erosion[i] > 0 ? [93, 78, 88] : [160, 108, 75], Math.abs(data.erosion[i]) / 16);
     if (data.model==="workbench" && biome) color=mix([179,165,126],[117,117,99],Math.max(0,height)/50);
+    if (layer === "water") color = mix([230,223,198], [42,104,144], Math.min(1,Math.log1p(data.water[i])/3));
+    if (layer==="relief" && data.water?.[i]>0.05) color=mix(color,shelf,Math.min(1,data.water[i]/1.5));
     if (layer==="sculpt") color=mix([226,222,199],data.sculpt[i]<0?[152,93,72]:[56,124,120],Math.log1p(Math.abs(data.sculpt[i])*3)/3);
     if (layer === "soil" && biome) color = minerals[cover[k + 1]];
     if (layer === "rain") color = mix(dry, flooded, (data.rain[i] - 0.45) / 1.15);
@@ -208,7 +211,9 @@ export function draw(canvas, data, raster, focus, point, events, brush) {
   ctx.lineTo(ax + 6, ay + 14);
   ctx.lineTo(ax, ay + 9);
   ctx.fill();
-  const len = focus < 0 ? 500 : 100,
+  const ideal = Math.min(focus < 0 ? 500 : 100, data.width * data.pitch / 4);
+  const unit = 10 ** Math.floor(Math.log10(ideal));
+  const len = (ideal/unit >= 5 ? 5 : ideal/unit >= 2 ? 2 : 1)*unit,
     bx = f.left + 16,
     by = f.top + height - 16;
   ctx.fillStyle = "#ecedda";

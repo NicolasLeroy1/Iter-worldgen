@@ -602,3 +602,8 @@ article.trace-view {grid-template-rows:auto auto minmax(350px,1fr) auto auto;}
 #story-motifs {grid-template-columns:repeat(2,minmax(0,1fr));}
 #story-motifs button {display:block;padding:0 0 5px;text-align:center;font-size:14px;}
 #story-motifs img {display:block;width:100%;height:44px;object-fit:cover;}
+#material-panel {margin: .65rem 0;}
+#material-panel summary {cursor: pointer;}
+#material-panel input[type="checkbox"] {width: auto;}
+#volume-dialog form {display: grid; gap: .6rem;}
+#volume-dialog h2 {margin-top: 0;}

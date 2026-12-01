@@ -1,10 +1,9 @@
-"""Isolated Godot host shared by CLI, HTTP and MCP."""
+"""Native terrain host shared by CLI, HTTP and MCP."""
 from functools import lru_cache
 import gzip
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from threading import Lock
@@ -13,24 +12,33 @@ from .art import BUILTIN_MODELS, PALETTES, catalog, number
 from .survey import compare, plate
 
 PACKAGE = Path(__file__).resolve().parents[1]
-ENGINE_DIRS = ("processes", "massif", "cli", "checks")
-PROJECT = 'config_version=5\n[application]\nconfig/name="Iter Worldgen"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n'
+
+def native_binary():
+    configured = os.environ.get("ITER_WORLDGEN_BIN")
+    if configured:
+        binary = Path(configured).expanduser().resolve()
+        if not binary.is_file():
+            raise RuntimeError(f"Cannot find ITER_WORLDGEN_BIN at {binary}")
+        return binary
+    build = PACKAGE / ".build"
+    binary = build / "release" / ("iter-worldgen.exe" if os.name == "nt" else "iter-worldgen")
+    inputs = [PACKAGE / "Cargo.toml", PACKAGE / "Cargo.lock", *(PACKAGE / "src").glob("*")]
+    if not binary.exists() or any(p.stat().st_mtime_ns > binary.stat().st_mtime_ns for p in inputs):
+        subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", build],
+                       cwd=PACKAGE, check=True, stdout=sys.stderr)
+    return binary
 
 
 class Host:
-    def __init__(self, path, model_dir=None):
-        self.path = path
+    def __init__(self, model_dir=None):
+        self.binary = native_binary()
+        self.info = json.loads(subprocess.check_output([self.binary, "info"]))
+        if self.info.get("protocol") != 1:
+            raise RuntimeError("The studio requires Iter Worldgen native protocol 1")
         self.lock = Lock()
         self.print_lock = Lock()
-        bin_path = os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", "")))
-        self.godot = os.environ.get("GODOT_BIN") or shutil.which("godot", path=bin_path) or shutil.which("godot4", path=bin_path)
-        if not self.godot:
-            raise RuntimeError("Set GODOT_BIN to a Godot 4.4+ executable.")
-        (path / "project.godot").write_text(PROJECT)
-        root = path / "worldgen"
-        root.mkdir()
-        self.mounts = [(PACKAGE / name, root / name) for name in ENGINE_DIRS]
-        self.local_model = None
+        self.backend = os.environ.get("ITER_WORLDGEN_BACKEND", "cpu")
+        self.local_model = self.provider = None
         if model_dir is not None:
             model_dir = Path(model_dir).resolve()
             self.local_model = json.loads((model_dir / "model.json").read_text(encoding="utf-8"))
@@ -38,66 +46,46 @@ class Host:
                 raise ValueError("model.json must contain an object")
             model_id = self.local_model.get("id")
             starter = self.local_model.get("recipe")
+            provider = self.local_model.get("provider")
             if (not isinstance(model_id, str) or not model_id or
                     model_id in {m["id"] for m in BUILTIN_MODELS} or
                     not isinstance(starter, dict) or starter.get("model") != model_id or
-                    not isinstance(self.local_model.get("label"), str) or
-                    not (model_dir / "survey.gd").is_file()):
-                raise ValueError("A local model needs a unique id, label, matching recipe and survey.gd")
-            self.mounts.append((model_dir, path / "terrain_model"))
-        for source, dest in self.mounts:
-            try:
-                dest.symlink_to(source, target_is_directory=True)
-            except OSError:
-                shutil.copytree(source, dest)
-        for name in ("data", "config"):
-            (path / name).mkdir()
-            (path / name / ".gdignore").touch()
-        self.run("--editor", "--import", "--quit")
-        self.stamp = self.source_stamp()
+                    not isinstance(self.local_model.get("label"), str) or not isinstance(provider, str)):
+                raise ValueError("A local model needs a unique id, label, matching recipe and provider")
+            self.provider = (model_dir / provider).resolve()
+            if model_dir not in self.provider.parents or not self.provider.is_file():
+                raise ValueError("The provider must be a file inside the mounted directory")
 
     def catalog(self):
-        return catalog(self.local_model)
+        return dict(catalog(self.local_model), engine=self.info)
 
-    def source_stamp(self):
-        return tuple((p, p.stat().st_mtime_ns) for source, _ in self.mounts
-                     for p in sorted(source.rglob("*")) if p.suffix in {".gd", ".json"})
-
-    def run(self, *args):
-        env = dict(os.environ, XDG_DATA_HOME=str(self.path / "data"), XDG_CONFIG_HOME=str(self.path / "config"))
-        proc = subprocess.run([self.godot, "--headless", "--path", str(self.path), *map(str, args)],
-                              capture_output=True, text=True, timeout=160, env=env)
-        if proc.returncode and "Invalid map recipe or focus" in proc.stderr:
-            raise ValueError("Invalid map recipe or focus")
-        if proc.returncode or "SCRIPT ERROR:" in proc.stderr:
-            raise RuntimeError((proc.stderr or proc.stdout).strip()[-1400:])
+    def invoke(self, command, request):
+        result = subprocess.run(command, input=json.dumps(request, allow_nan=False).encode(), capture_output=True,
+                                timeout=160, env=dict(os.environ, ITER_WORLDGEN_BIN=str(self.binary)))
+        if result.returncode:
+            error = result.stderr.decode(errors="replace").strip()[-1400:]
+            if not error or result.returncode < 0:
+                raise RuntimeError(f"Terrain process failed ({result.returncode}): {error}")
+            raise ValueError(error)
+        return result.stdout
 
     def export(self, recipe, focus, out, cycles=-1):
-        self.run("--script", "res://worldgen/cli/sample.gd", "--", recipe or "default", focus, out, cycles)
+        content = json.loads(Path(recipe).read_text(encoding="utf-8")) if recipe else None
+        Path(out).write_bytes(gzip.decompress(self.encoded_fields(content, focus, cycles)))
 
     def sample(self, encoded, focus, cycles):
         with self.lock:
-            # Developers can modify a process while comparing maps in the open lab.
-            stamp = self.source_stamp()
-            if stamp != self.stamp:
-                for source, dest in self.mounts:
-                    if not dest.is_symlink():
-                        shutil.rmtree(dest)
-                        shutil.copytree(source, dest)
-                self.run("--editor", "--import", "--quit")
-                self.cached_sample.cache_clear()
-                self.stamp = stamp
-            return self.cached_sample(encoded, focus, cycles)
+            stamp = self.binary.stat().st_mtime_ns
+            return self.cached_sample(encoded, focus, cycles, stamp)
 
-    @lru_cache(maxsize=8)
-    def cached_sample(self, encoded, focus, cycles):
-        recipe = None
-        if encoded != "null":
-            recipe = self.path / "request.json"
-            recipe.write_text(encoded, encoding="utf-8")
-        out = self.path / "survey.json"
-        self.export(recipe, focus, out, cycles)
-        return gzip.compress(out.read_bytes(), compresslevel=3, mtime=0)
+    @lru_cache(maxsize=4)
+    def cached_sample(self, encoded, focus, cycles, stamp):
+        recipe = json.loads(encoded)
+        command = [self.binary, "sample"]
+        if self.local_model and recipe.get("model") == self.local_model["id"]:
+            command = [sys.executable, self.provider] if self.provider.suffix == ".py" else [self.provider]
+        result = self.invoke(command, dict(recipe=recipe, focus=focus, cycles=cycles, backend=self.backend))
+        return gzip.compress(result, compresslevel=3, mtime=0)
 
     def fields(self, recipe, focus=-1, cycles=-1):
         return json.loads(gzip.decompress(self.encoded_fields(recipe, focus, cycles)))
@@ -107,6 +95,13 @@ class Host:
             raise ValueError("Invalid region index")
         if type(cycles) is not int or not -1 <= cycles <= 128:
             raise ValueError("Invalid cycle count")
+        if recipe is None:
+            recipe = BUILTIN_MODELS[0]["recipe"]
+        if not isinstance(recipe, dict):
+            raise ValueError("Expected a terrain recipe")
+        recipe = recipe.get("recipe", recipe)
+        if not isinstance(recipe, dict):
+            raise ValueError("Expected a terrain recipe")
         encoded = json.dumps(recipe, sort_keys=True, allow_nan=False)
         if len(encoded.encode()) > 32768:
             raise ValueError("Recipe exceeds 32 KiB")

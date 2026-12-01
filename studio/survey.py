@@ -126,6 +126,10 @@ def plate(survey, palette="lichen", azimuth=35, exaggeration=2.4):
     ground = mix(ground,cut,shade*0.32)
     water = mix(shallows,sea,np.power(np.maximum(-height,0)/32,0.7))
     colors = np.where((height>0)[...,None],ground,water)
+    if survey.get("water"):
+        depth = np.asarray(floats(survey["water"])).reshape(h,w)[z0:z1+1,x0:x1+1]
+        colors = mix(colors,mix(shallows,sea,depth/16),np.minimum(1,depth/1.5))
+        terrain = np.maximum(terrain,height+depth)
     # Orthographic height-field scan. The nearest visible strip in each pixel
     # column occludes the surfaces behind it. Bilinear samples preserve ridges
     # without projecting a block of flat paint for every survey cell.
