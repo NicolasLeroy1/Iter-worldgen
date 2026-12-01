@@ -9,6 +9,17 @@ Iter Worldgen is a landscape studio for sculpting terrain through successive eve
 
 These prints come from the simulated surfaces. Each study opens as an editable JSON recipe with a variation number and named operations. The studio, HTTP service and agent tools share the same Godot solver.
 
+## Follow a landscape through time
+
+Open the [broken ford](http://127.0.0.1:8765/?motif=broken-ford). A rupture cuts across an older river. On the high bank, exposed sandstone holds an edge. Across the channel, part of the clay bed sinks below water level. The plate below comes from the same recipe you can edit in the studio.
+
+![A fault crossing the river terraces, rendered from the survey](lab/gallery/broken-ford.webp)
+
+1. Choose **Placement**, click the intended crossing, then set the strike and radius. The rings show the footprints of the individual operations. **Durée** shortens a chapter to fit the remaining cycle budget.
+2. **Créer une étude** starts on the selected substrate. **Ajouter au terrain actuel** appends the chapter to the open model. The Sculpture tab keeps each chapter’s operations editable.
+3. Choose **Traces entre cycles**. Set the first cycle beside the view selector and the last on the timeline. Ochre marks lower ground and green marks higher ground. The report measures shorelines crossing sea level and the area changed by at least 10 cm.
+4. Under **Mes motifs**, capture a chapter or the whole sequence. Give it an event and a visible trace, then export its JSON. Import it in another session to move, rotate or resize it. The capture uses the centre, bearing and radius shown in the placement form.
+
 ## Run the studio
 
 Use Python 3.10+ and Godot 4.4+ (verified with Python 3.12 and Godot 4.6.3). Put `godot` or `godot4` on PATH, or set `GODOT_BIN` to the executable. From this checkout:
@@ -24,7 +35,7 @@ Open the [local studio](http://127.0.0.1:8765). In **Histoires**, choose a motif
 
 **Sculpture** lets you place, reorder and edit individual operations, move the playhead to the end of one operation, and undo changes. The sculpt layer shows loss and deposition during the active operation. **Climat** edits the substrate and weather events. Click a map to probe it, use the arrows to move the probe and Enter to apply the selected tool. Export the complete recipe from any cycle, or export the selected numerical layer as an ASCII Grid.
 
-The studio ships with a [free seabed](http://127.0.0.1:8765/?model=workbench) and an [erosion massif](http://127.0.0.1:8765/?model=massif). Each supplies its own substrate. Open another project's terrain locally with `python lab.py --model-dir /path/to/terrain_model`. Its recipe, controls and region names appear in the same studio and API. [Model interface](ENGINE.md#local-terrain-models)
+The studio ships with a [terrain workbench](http://127.0.0.1:8765/?model=workbench) and an [erosion massif](http://127.0.0.1:8765/?model=massif). The workbench offers a seabed, coastal shelf and river terraces. Open another project's terrain locally with `python lab.py --model-dir /path/to/terrain_model`. Its recipe, controls and region names appear in the same studio and API. [Model interface](ENGINE.md#local-terrain-models)
 
 ## CLI and HTTP
 
@@ -33,6 +44,10 @@ python lab.py compose last-harbour --bearing 25 --out harbour.json
 python lab.py plate --recipe harbour.json --palette lichen --out harbour.png
 python lab.py sample --recipe harbour.json --cycles 16 --out headland.json
 python lab.py chart --recipe harbour.json --out chart.svg
+python lab.py compose broken-ford --out ford.json
+python lab.py compare --recipe ford.json --start 0 --end 32
+python lab.py capture --recipe ford.json --title "Lost crossing" --event "The banks separated" --trace "A step across the river" --out crossing.json
+python lab.py compose crossing.json --bearing 80 --radius 420 --out eastern-ford.json
 python lab.py check
 ```
 
@@ -41,7 +56,9 @@ The lab serves a local JSON API at `http://127.0.0.1:8765/api/v1`. POST requests
 | Route | Request and result |
 | --- | --- |
 | `GET /catalog` | Lists motifs, visible traces, constituent processes, suggested palettes, models and limits. |
-| `POST /compose` | Supply `motif`. Optional `x` and `z` locate the centre in metres, `radius` sets scale (120–1,100 m), `bearing` rotates it clockwise from north (0–359°), `intensity` scales process strengths (0.25–1.25) and `variation` seeds the terrain. Returns an editable free-seabed recipe. |
+| `POST /compose` | Supply a catalogue ID or a portable motif in `motif`. Optional `x` and `z` locate the centre in metres, `radius` sets scale (120–1,100 m), `bearing` rotates it clockwise from north (0–359°), `intensity` scales process strengths (0.25–1.25) and `variation` seeds the terrain. `duration` scales cycle counts (0.25–1). `substrate` selects the starting bed (0–2). Returns an editable workbench recipe. |
+| `POST /capture` | Supply `passes`, `title`, `event` and `trace`. Optional placement and palette define the motif’s reference frame and print. Returns portable JSON. |
+| `POST /compare` | Supply `recipe`, optionally `start`, `end` and `focus`. Returns change volumes, areas and extrema. `include_field: true` adds a georeferenced float32 difference grid. |
 | `POST /inspect` | Supply a `recipe` and optionally up to 32 `probes` as `[x,z]` pairs. Returns the emerged area, elevation range, peak position, material budgets and sampled cells. |
 | `POST /plate` | Supply a `recipe` and optional `palette`, `azimuth` (0–359°) and relief `exaggeration` (0.5–5). Returns an oblique 1120 × 620 PNG. |
 | `POST /sample` | Supply a `recipe` to receive the complete survey as gzip-compressed JSON, including material columns, elevation and change fields. |
@@ -63,10 +80,10 @@ Register the stdio server with your MCP client. Use absolute paths to the instal
 }
 ```
 
-Call `worldgen_catalog` to find an event, then `worldgen_compose` for its recipe. Give that recipe to `worldgen_inspect` at two different cycles to measure what changed. `worldgen_plate` returns the landscape as an MCP image. Each request carries its own recipe and the server keeps a bounded survey cache. The implementation uses the [official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
+Use `worldgen_capture` to preserve an authored motif and `worldgen_compare` to locate the strongest trace between two cycles. Call `worldgen_catalog` to find an event, then `worldgen_compose` for its recipe. Give that recipe to `worldgen_inspect` at two different cycles to measure what changed. `worldgen_plate` returns the landscape as an MCP image. Each request carries its own recipe and the server keeps a bounded survey cache. The implementation uses the [official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Author another event
 
 Add a motif to [studio/motifs.json](studio/motifs.json). Write its remembered event, the visible feature an artist can look for and a sequence of named operations. `along` and `across` locate each source in fractions of the motif radius, `reach` scales its radius and `turn` rotates its bearing. Compose and inspect at intermediate cycles to check that the event actually produces that feature. Store a thumbnail of the resulting plate as `lab/gallery/<motif-id>.webp`.
 
-The six reusable processes are migrating lava, talus, runoff, wind, resonance and a coastal ward. The local solvers commit material transfers over the working footprint and its receiving neighbours. The oblique studio print visualizes the upper surface. Use the atlas section to inspect voids and buried contacts.
+The seven editable processes are migrating lava, talus, runoff, wind, resonance, a coastal ward and tectonic rupture. The local solvers commit material transfers over the working footprint and its receiving neighbours. The oblique studio print visualizes the upper surface. Use the atlas section to inspect voids and buried contacts.

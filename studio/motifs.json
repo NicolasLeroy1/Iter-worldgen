@@ -30,5 +30,45 @@
       {"kind":"resonance","caption":"Le retour de l’écho","along":0,"across":0,"reach":0.72,"turn":0,"cycles":30,"strength":3.9},
       {"kind":"wind","caption":"Le vent efface un versant","along":0,"across":0,"reach":0.94,"turn":-60,"cycles":6,"strength":1.8}
     ]
+  },
+  {
+    "id": "broken-ford",
+    "title": "Le gué rompu",
+    "palette": "porcelaine",
+    "substrate": 2,
+    "event": "Le cours d’eau traversait la plaine avant que deux serments contraires ne séparent ses rives.",
+    "trace": "Suivre la marche rocheuse en travers du lit. Une rive garde la terrasse haute, l’autre disparaît sous le chenal.",
+    "steps": [
+      {
+        "kind": "fault",
+        "caption": "La rupture traverse le gué",
+        "along": 0,
+        "across": 0,
+        "reach": 1,
+        "turn": 75,
+        "cycles": 32,
+        "strength": 5.8
+      },
+      {
+        "kind": "runoff",
+        "caption": "Le courant cherche une nouvelle passe",
+        "along": 0,
+        "across": 0,
+        "reach": 1.1,
+        "turn": 0,
+        "cycles": 6,
+        "strength": 1.9
+      },
+      {
+        "kind": "talus",
+        "caption": "La lèvre haute perd ses arêtes",
+        "along": 0,
+        "across": 0,
+        "reach": 1.05,
+        "turn": 0,
+        "cycles": 5,
+        "strength": 1.4
+      }
+    ]
   }
 ]

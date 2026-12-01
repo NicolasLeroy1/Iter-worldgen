@@ -49,6 +49,33 @@ def inspect(survey, probes=()):
                 cycles=sum(b["cycles"] for b in survey["budgets"]), budgets=survey["budgets"], probes=readings)
 
 
+def compare(first, last, include_field=False):
+    """Signed surface change in a common frame. Sea level is zero metres."""
+    import numpy as np
+    if any(first[key] != last[key] for key in ("width", "height", "origin", "pitch")):
+        raise ValueError("Survey grids differ between cycles")
+    before, after = [np.frombuffer(base64.b64decode(s["elevation"]), dtype="<f4") for s in (first, last)]
+    delta = after - before
+    pitch = first["pitch"]
+    area = pitch*pitch
+    def extreme(index):
+        x, z = first["origin"]
+        return {"xz": [x + (int(index) % first["width"] + 0.5)*pitch,
+                       z + (int(index) // first["width"] + 0.5)*pitch], "delta_m": float(delta[index])}
+    result = dict(start=sum(b["cycles"] for b in first["budgets"]), end=sum(b["cycles"] for b in last["budgets"]),
+                  raised_m3=float(delta.clip(min=0).sum(dtype=np.float64))*area,
+                  lowered_m3=float((-delta).clip(min=0).sum(dtype=np.float64))*area,
+                  emerged_m2=int(np.count_nonzero((before <= 0) & (after > 0)))*area,
+                  submerged_m2=int(np.count_nonzero((before > 0) & (after <= 0)))*area,
+                  affected_m2=int(np.count_nonzero(np.abs(delta) >= 0.1))*area,
+                  greatest_rise=extreme(delta.argmax()) if delta.max() > 0 else None,
+                  greatest_fall=extreme(delta.argmin()) if delta.min() < 0 else None)
+    if include_field:
+        result.update(width=first["width"], height=first["height"], pitch=pitch, origin=first["origin"],
+                      delta=base64.b64encode(delta.astype("<f4", copy=False).tobytes()).decode("ascii"))
+    return result
+
+
 def plate(survey, palette="lichen", azimuth=35, exaggeration=2.4):
     try:
         import numpy as np
@@ -84,7 +111,10 @@ def plate(survey, palette="lichen", azimuth=35, exaggeration=2.4):
     light = (0.66 + 0.96*dx + 0.72*dz)/length
     ground = mix(rock,high,terrain/95)
     soils = np.frombuffer(cover,np.uint8).reshape(h,w,4)[z0:z1+1,x0:x1+1,1]
-    ground = mix(ground,paper,0.68*(soils==9))
+    # Pigments follow the surveyed surface material through every stage of replay.
+    ground = mix(ground, sand, 0.45*(soils==8) + 0.28*(soils==2))
+    ground = mix(ground, cut, 0.31*(soils==7) + 0.20*(soils==10))
+    ground = mix(ground, paper, 0.42*(soils==5) + 0.68*(soils==9))
     ground = mix(sand,ground,terrain/4.5)
     ground = mix(ground,sun,(light-0.44)*0.58)
     ground = mix(ground,cut,(0.44-light)*0.70)

@@ -10,7 +10,7 @@ import sys
 from threading import Lock
 
 from .art import BUILTIN_MODELS, PALETTES, catalog, number
-from .survey import plate
+from .survey import compare, plate
 
 PACKAGE = Path(__file__).resolve().parents[1]
 ENGINE_DIRS = ("processes", "massif", "cli", "checks")
@@ -61,7 +61,7 @@ class Host:
 
     def source_stamp(self):
         return tuple((p, p.stat().st_mtime_ns) for source, _ in self.mounts
-                     for p in sorted(source.rglob("*.gd")))
+                     for p in sorted(source.rglob("*")) if p.suffix in {".gd", ".json"})
 
     def run(self, *args):
         env = dict(os.environ, XDG_DATA_HOME=str(self.path / "data"), XDG_CONFIG_HOME=str(self.path / "config"))
@@ -111,6 +111,17 @@ class Host:
         if len(encoded.encode()) > 32768:
             raise ValueError("Recipe exceeds 32 KiB")
         return self.sample(encoded, focus, cycles)
+
+    def compare(self, recipe, start=0, end=-1, focus=-1, include_field=False):
+        if type(start) is not int or not 0 <= start <= 128:
+            raise ValueError("Start cycle must be between 0 and 128")
+        if type(end) is not int or end != -1 and not start <= end <= 128:
+            raise ValueError("End cycle must follow the start (or -1 for the end)")
+        if type(include_field) is not bool:
+            raise ValueError("include_field must be a boolean")
+        first = self.fields(recipe, focus, start)
+        last = self.fields(recipe, focus, end)
+        return compare(first, last, include_field)
 
     def plate(self, recipe, focus=-1, cycles=-1, palette="lichen", azimuth=35, exaggeration=2.4):
         if not isinstance(palette, str) or palette not in PALETTES:

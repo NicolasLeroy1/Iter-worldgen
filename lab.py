@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from studio.art import catalog, compose
+from studio.art import capture, catalog, compose
 from studio.engine import Host, PACKAGE
 from studio.survey import inspect, chart
 
@@ -48,7 +48,7 @@ class AtlasHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path not in ("/sample", "/api/v1/sample", "/api/v1/compose", "/api/v1/inspect", "/api/v1/plate"):
+        if path not in ("/sample", "/api/v1/sample", "/api/v1/compose", "/api/v1/capture", "/api/v1/compare", "/api/v1/inspect", "/api/v1/plate"):
             self.send_error(404)
             return
         origin = self.headers.get("Origin")
@@ -63,11 +63,22 @@ class AtlasHandler(BaseHTTPRequestHandler):
             if not isinstance(request, dict):
                 raise ValueError("Objet JSON attendu.")
             if path == "/api/v1/compose":
-                allowed = {"motif", "variation", "x", "z", "radius", "bearing", "intensity"}
+                allowed = {"motif", "variation", "x", "z", "radius", "bearing", "intensity", "duration", "substrate"}
                 if "motif" not in request or request.keys() - allowed:
                     raise ValueError("Expected motif and its placement parameters")
                 result = compose(**request)
                 self.send(200, json.dumps(result, ensure_ascii=False).encode(), "application/json")
+                return
+            if path == "/api/v1/capture":
+                allowed = {"passes", "title", "event", "trace", "x", "z", "radius", "bearing", "palette", "substrate"}
+                if request.keys() - allowed or not {"passes", "title", "event", "trace"} <= request.keys():
+                    raise ValueError("Supply the sequence, title, event and visible trace")
+                self.send(200, json.dumps(capture(**request), ensure_ascii=False).encode(), "application/json")
+                return
+            if path == "/api/v1/compare":
+                if request.keys() - {"recipe", "focus", "start", "end", "include_field"} or "recipe" not in request:
+                    raise ValueError("Supply a recipe and comparison cycles")
+                self.send(200, json.dumps(self.server.host.compare(**request)).encode(), "application/json")
                 return
             host = self.server.host
             args = (request.get("recipe"), request.get("focus", -1), request.get("cycles", -1))
@@ -102,11 +113,26 @@ def main():
     commands.add_parser("check", help="Check replay, material conservation and directional shelter")
     commands.add_parser("mcp", help="Serve agent tools over stdio")
     create = commands.add_parser("compose", help="Write an editable recipe from an event")
-    create.add_argument("motif", choices=[m["id"] for m in catalog()["motifs"]])
+    create.add_argument("motif", help="Catalogue ID or path to a terrain-motif JSON file")
     create.add_argument("--out", type=Path, required=True)
-    for name, default in (("x",0), ("z",0), ("bearing",0), ("radius",550), ("variation",824719)):
+    for name, default in (("x",None), ("z",None), ("bearing",None), ("radius",None), ("variation",824719)):
         create.add_argument("--"+name, type=int, default=default)
     create.add_argument("--intensity", type=float, default=1.0)
+    create.add_argument("--substrate", type=int, choices=range(3))
+    create.add_argument("--duration", type=float, default=1.0)
+    capture_cmd = commands.add_parser("capture", help="Export the passes of a recipe as a portable motif")
+    capture_cmd.add_argument("--recipe", type=Path, required=True)
+    capture_cmd.add_argument("--out", type=Path, required=True)
+    for field in ("title", "event", "trace"):
+        capture_cmd.add_argument("--"+field, required=True)
+    for name, default in (("x",0), ("z",0), ("bearing",0), ("radius",550)):
+        capture_cmd.add_argument("--"+name, type=int, default=default)
+    capture_cmd.add_argument("--palette", choices=catalog()["palettes"], default="lichen")
+    compare_cmd = commands.add_parser("compare", help="Measure the traces left between two cycles")
+    compare_cmd.add_argument("--recipe", type=Path, required=True)
+    compare_cmd.add_argument("--start", type=int, default=0)
+    compare_cmd.add_argument("--end", type=int, default=-1)
+    compare_cmd.add_argument("--focus", type=int, default=-1)
     for mode, help_text in (("sample", "Export measured fields (JSON)"),
                             ("chart", "Export a north-up relief chart (SVG)"),
                             ("plate", "Render an oblique landscape (PNG)")):
@@ -120,12 +146,27 @@ def main():
             cmd.add_argument("--azimuth", type=int, default=35)
             cmd.add_argument("--exaggeration", type=float, default=2.4)
     args = parser.parse_args()
+    if args.mode == "capture":
+        recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
+        if isinstance(recipe, dict):
+            recipe = recipe.get("recipe", recipe)
+        if not isinstance(recipe, dict):
+            raise ValueError("Expected a terrain recipe")
+        motif = capture(recipe.get("passes"), args.title, args.event, args.trace, args.x, args.z,
+                       args.radius, args.bearing, args.palette, recipe.get("substrate", 0))
+        args.out.write_text(json.dumps(motif, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
     if args.mode == "compose":
-        recipe = compose(args.motif, args.variation, args.x, args.z, args.radius, args.bearing, args.intensity)
+        motif = json.loads(Path(args.motif).read_text(encoding="utf-8")) if args.motif.endswith(".json") else args.motif
+        recipe = compose(motif, args.variation, args.x, args.z, args.radius, args.bearing, args.intensity, args.duration, args.substrate)
         args.out.write_text(json.dumps(recipe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return
     with TemporaryDirectory(prefix="world-atlas-") as directory:
         host = Host(Path(directory), args.model_dir)
+        if args.mode == "compare":
+            recipe = json.loads(args.recipe.read_text(encoding="utf-8"))
+            print(json.dumps(host.compare(recipe, args.start, args.end, args.focus), indent=2))
+            return
         if args.mode == "check":
             host.run("--quit-after", "2", "--script", "res://worldgen/checks/sculpt_grid.gd")
             print("Terrain checks passed.")

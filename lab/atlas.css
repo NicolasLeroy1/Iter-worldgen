@@ -586,3 +586,19 @@ aside #sculpt-page {border:0;padding:0;margin:0;}
 #story-motifs button {display:flex;align-items:center;gap:12px;padding:0 12px 0 0;text-align:left;overflow:hidden;font:16px Georgia,serif;}
 #story-motifs img {width:75px;height:40px;object-fit:cover;}
 #story-motifs button[aria-pressed=true] {border-color:#688477;background:#dde6d6;}
+
+#story-place {margin:8px 0 12px;width:100%;}
+#story-form .pair {row-gap:8px;}
+#story-cost,.chapter-name {display:block;font-size:12px;color:var(--muted);margin:8px 0;}
+.chapter-name {font-weight:600;letter-spacing:.02em;}
+.motif-files {margin-top:16px;border-top:1px solid var(--line);padding-top:12px;}
+.motif-files summary {cursor:pointer;color:var(--green);}
+.motif-files button,.motif-files label {margin-top:10px;}
+.motif-files input,.motif-files textarea {display:block;width:100%;}
+.motif-files textarea {resize:vertical;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);padding:6px;}
+#trace-control input {width:5em;}
+#trace-summary {padding:8px 12px;background:#e6eadb;color:#254d43;font-size:13px;font-variant-numeric:tabular-nums;}
+article.trace-view {grid-template-rows:auto auto minmax(350px,1fr) auto auto;}
+#story-motifs {grid-template-columns:repeat(2,minmax(0,1fr));}
+#story-motifs button {display:block;padding:0 0 5px;text-align:center;font-size:14px;}
+#story-motifs img {display:block;width:100%;height:44px;object-fit:cover;}

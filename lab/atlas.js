@@ -53,7 +53,11 @@ function lock(value) {
 function redraw() {
   if (!data || !raster) return;
   const weatherBrush = !$("world-page").hidden && tool !== "probe" && pointer && !before;
-  draw(map, data, raster, focus, point, before ? [] : recipe.events || [], editor?.marker() || (weatherBrush ? eventAt(pointer) : null));
+  const story = !$("story-page").hidden;
+  const view = $("story-view").value;
+  const traces = story && view === "traces" ? artist?.changeMap() : null;
+  const marks = story && view === "placement" ? artist?.footprints() || [] : before ? [] : recipe.events || [];
+  draw(map, data, traces || raster, focus, point, marks, editor?.marker() || (weatherBrush ? eventAt(pointer) : null));
   const i = cell(data, point);
   if (i < 0) return;
   const zone = data.cover[4 * i],
@@ -275,8 +279,8 @@ function position(e) {
 }
 async function clickAt(p) {
   if (busy || !data || cell(data, p) < 0) return;
-  if(editor.place(p)) {point=p; redraw(); return;}
-  if (!$("sculpt-page").hidden || tool === "probe" || before) {
+  if(artist.place(p) || editor.place(p)) {point=p; redraw(); return;}
+  if (!$("story-page").hidden || !$("sculpt-page").hidden || tool === "probe" || before) {
     point = p;
     redraw();
     return;
@@ -360,7 +364,7 @@ $("file").onchange = async e => {
 $("save").onclick = () => download(new Blob([JSON.stringify(recipe, null, 2) + "\n"], {
   type: "application/json"
 }), (model()+"-") + recipe.variation + ".json");
-$("print").onclick = () => !$("story-page").hidden ? artist.exportPrint() : map.toBlob(blob => {
+$("print").onclick = () => !$("story-page").hidden && $("story-view").value === "plate" ? artist.exportPrint() : map.toBlob(blob => {
   if (blob) download(blob, (model()+"-") + recipe.variation + "-" + layer + (before ? "-avant" : "") + ".png");
 });
 editor = sculptEditor({
@@ -369,8 +373,8 @@ editor = sculptEditor({
   probe: () => point, redraw, status, download
 });
 artist = studio({
-  registerModels,
-  current: () => ({recipe: before ? data?.recipe : recipe, focus, cycles:playhead}),
+  registerModels, setView: () => panel("story"), redraw,
+  current: () => ({recipe: before ? data?.recipe : recipe, data, focus, cycles:playhead}),
   open: next => load(next,-1,false,-1,true), append: steps=>editor.append(steps), status, download
 });
 function panel(name) {
@@ -378,18 +382,23 @@ function panel(name) {
     $(id+"-page").hidden = id !== name;
     $("tab-"+id).setAttribute("aria-pressed",String(id===name));
   }
-  const art = name==="story";
-  $("art-tools").hidden = !art;
+  const story = name === "story";
+  const view = $("story-view").value;
+  const art = story && view === "plate";
+  const traces = story && view === "traces";
+  $("art-tools").hidden = !story;
+  for (const id of ["plate-palette","plate-angle","plate-relief"]) $(id).closest("label").hidden = !art;
+  $("trace-control").hidden = $("trace-summary").hidden = !traces;
   $("art-print").hidden = true;
   $("map").style.visibility = art ? "hidden" : "visible";
   $("map").tabIndex = art ? -1 : 0;
-  $("layers").hidden = $("dem").hidden = art;
-  $("view-label").textContent = art ? "Planche de paysage" : "Relevé de terrain";
+  $("layers").hidden = $("dem").hidden = story;
+  $("view-label").textContent = story ? {plate:"Planche de paysage",placement:"Implantation du motif",traces:"Évolution du relief"}[view] : "Relevé de terrain";
   $("print").disabled = busy || !data;
   $("print").textContent = art ? "Planche PNG ↓" : "Carte PNG ↓";
-  document.querySelector(".map-key").hidden = art;
-  document.querySelector("footer").hidden = art;
-  document.querySelector("article").classList.toggle("art-view",art);
+  document.querySelector(".map-key").hidden = document.querySelector("footer").hidden = story;
+  document.querySelector("article").classList.toggle("art-view",story);
+  document.querySelector("article").classList.toggle("trace-view",traces);
   pointer = null;
   status("");
   artist.refresh();

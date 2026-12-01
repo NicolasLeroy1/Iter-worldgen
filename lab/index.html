@@ -125,10 +125,29 @@
         <label>Rayon (m)<input id="story-radius" type="number" min="120" max="1100" value="550" required></label>
         <label>Azimut (°)<input id="story-bearing" type="number" min="0" max="359" value="0" required></label>
        </div>
-       <label>Intensité<input id="story-intensity" type="number" min="0.25" max="1.25" step="0.05" value="1" required></label>
-       <button class="primary" type="submit">Créer une étude sur fond marin</button>
-       <button id="append-story" type="submit">Ajouter à la recette actuelle</button>
+       <button id="story-place" type="button">Placer le centre sur la carte</button>
+       <div class="pair">
+        <label>Intensité<input id="story-intensity" type="number" min="0.25" max="1.25" step="0.05" value="1" required></label>
+        <label>Durée (%)<input id="story-duration" type="number" min="25" max="100" step="1" value="100" required></label>
+       </div>
+       <label>Substrat de la nouvelle étude<select id="story-substrate"></select></label>
+       <output id="story-cost" aria-live="polite"></output>
+       <button class="primary" type="submit">Créer une étude</button>
+       <button id="append-story" type="submit">Ajouter au terrain actuel</button>
       </form>
+      <details class="motif-files">
+       <summary>Mes motifs</summary>
+       <button id="blank-study">Nouvelle étude vierge sur ce substrat</button>
+       <button id="open-motif">Ouvrir un motif JSON</button>
+       <input id="motif-file" type="file" accept=".json,application/json" hidden>
+       <form id="capture-form">
+        <label>Opérations à emporter<select id="motif-source"></select></label>
+        <label>Nom du motif<input id="motif-title" required maxlength="80"></label>
+        <label>Événement<textarea id="motif-event" required maxlength="500" rows="2"></textarea></label>
+        <label>Trace à chercher<textarea id="motif-trace" required maxlength="500" rows="2"></textarea></label>
+        <button type="submit">Exporter la suite actuelle comme motif ↓</button>
+       </form>
+      </details>
      </fieldset>
     </section>
     <section id="sculpt-page" hidden>
@@ -196,6 +215,8 @@
     </div>
     <nav aria-label="Couche cartographique" class="layers">
      <div id="art-tools" hidden>
+      <label>Vue de travail <select id="story-view"><option value="plate">Planche</option><option value="placement">Placement</option><option value="traces">Traces entre cycles</option></select></label>
+      <label id="trace-control" hidden>Depuis le cycle <input id="trace-start" type="number" min="0" max="128" value="0" step="1"></label>
       <label>Palette <select id="plate-palette"><option value="lichen">Lichen</option><option value="crepuscule">Crépuscule</option><option value="porcelaine">Porcelaine</option></select></label>
       <label>Vue <select id="plate-angle"><option value="35">Sud-est</option><option value="135">Nord-est</option><option value="225">Nord-ouest</option><option value="315">Sud-ouest</option></select></label>
       <label>Relief <select id="plate-relief"><option value="1">× 1</option><option selected value="2.4">× 2,4</option><option value="4">× 4</option></select></label>
@@ -214,6 +235,7 @@
       Calcul du terrain…
      </div>
     </div>
+    <output id="trace-summary" aria-live="polite" hidden></output>
     <div class="playhead" title="Rejouer les opérations jusqu’au cycle choisi">
      <label for="timeline">Chronologie</label>
      <input id="timeline" type="range" min="0" step="1" value="0" disabled>

@@ -1,4 +1,5 @@
 const operations = {
+  fault: ["Rupture tectonique", "Le front avance suivant l’azimut. La lèvre droite monte, la gauche s’affaisse et les deux conservent leurs dépôts."],
   ward: ["Rempart de houle", "La houle arrache le fond au large. Devant l’enceinte, elle ralentit et dépose une levée en croissant."],
   vent: ["Bouche éruptive", "La bouche migre le long d’une fissure. Les coulées suivent les pentes et se figent. À la pulsation suivante, leurs levées dévient la lave."],
   talus: ["Éboulis", "Les grains quittent les pentes qui dépassent leur angle de repos. La cohésion du substrat freine leur départ."],
@@ -9,8 +10,8 @@ const operations = {
 const el = id => document.getElementById(id);
 const label = kind => operations[kind][0];
 const number = n => Math.round(n).toLocaleString("fr-FR");
-const localOnly = kind => kind === "vent" || kind === "resonance" || kind === "ward";
-const directed = kind => kind === "vent" || kind === "wind" || kind === "ward";
+const localOnly = kind => kind === "vent" || kind === "resonance" || kind === "ward" || kind === "fault";
+const directed = kind => kind === "vent" || kind === "wind" || kind === "ward" || kind === "fault";
 
 export function sculptEditor({commit, preview, probe, redraw, status, download}) {
   let passes = [], budgets = [], selected = 0, placing = false, drafting = false;
@@ -54,7 +55,13 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
       const length = document.createElement("small");
       button.type = "button";
       button.textContent = op.caption || label(op.kind);
-      button.title = label(op.kind);
+      button.title = [op.chapter, label(op.kind)].filter(Boolean).join(" · ");
+      if (op.chapter && op.chapter !== passes[i-1]?.chapter) {
+        const heading = document.createElement("strong");
+        heading.className = "chapter-name";
+        heading.textContent = op.chapter;
+        row.append(heading);
+      }
       length.textContent = op.cycles + (op.cycles === 1 ? " cycle" : " cycles");
       button.setAttribute("aria-pressed",String(i === selected && !drafting));
       button.onclick = () => select(i);
@@ -145,6 +152,7 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
       x:local ? el("op-x").valueAsNumber : 0, z:local ? el("op-z").valueAsNumber : 0,
       bearing:directed(el("op-kind").value) ? el("op-heading").valueAsNumber : 0,
       radius:local ? el("op-radius").valueAsNumber : 0};
+    if (!drafting && passes[selected]?.chapter) op.chapter = passes[selected].chapter;
     if (el("op-caption").value.trim()) op.caption = el("op-caption").value.trim();
     const next = [...passes], index = drafting ? passes.length : selected;
     next[index] = op;
@@ -168,8 +176,8 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
       clock(el("timeline").value);
       const b = budgets.at(-1);
       const stage = passes[budgets.length - 1]?.caption || (b && label(b.kind));
-      const metric = b?.kind==="vent" ? "apportés" : "déplacés";
-      el("budget").textContent = b ? stage+" · "+number(b.kind==="vent"?b.added_m3:b.moved_m3)+" m³ "+metric : "Substrat initial";
+      const metric = b?.kind === "fault" ? "soulevés" : b?.kind === "vent" ? "apportés" : "déplacés";
+      el("budget").textContent = b ? stage+" · "+number(b.uplift_m3 ?? (b.kind==="vent"?b.added_m3:b.moved_m3))+" m³ "+metric : "Substrat initial";
       el("budget").title = b ? "Écart du bilan volumique "+b.balance_m3.toFixed(2)+" m³, sur "+b.cells+" cellules actives." : "";
     },
     marker() {
