@@ -1,0 +1,29 @@
+{
+  "id": "coastal-basin",
+  "title": "Le bassin côtier",
+  "description": "Une faille décale un estuaire. La crue remplit le chenal et le ruissellement remanie les berges autour d’une terrasse protégée.",
+  "compare": {"start": 38, "end": 54},
+  "probe": [-140, -20],
+  "surface": "coastal-estuary",
+  "protection": {"centre": [-140, -20], "radius": 72},
+  "influence": {"centre": [0, 40], "full_radius": 730, "fade_radius": 990},
+  "view": {"cycles": -1, "focus": -1, "layer": "sculpt"},
+  "recipe": {
+    "model": "workbench",
+    "revision": 1,
+    "variation": 824719,
+    "substrate": 1,
+    "materials": {
+      "chalk": {"cohesion": 0.39, "weathering": 1.65},
+      "mudstone": {"cohesion": 0.68, "weathering": 0.93}
+    },
+    "passes": [
+      {"kind": "fault", "chapter": "La rupture estuarienne", "caption": "La faille traverse la côte", "cycles": 22, "strength": 4.9, "x": 0, "z": 20, "radius": 720, "bearing": 98},
+      {"kind": "flood", "chapter": "La crue", "caption": "Le chenal déborde", "cycles": 16, "strength": 1.5, "x": 180, "z": 210, "radius": 380, "bearing": 0},
+      {"kind": "runoff", "chapter": "Les nouvelles berges", "caption": "Le ruissellement transporte les sédiments", "cycles": 16, "strength": 2.4, "x": 40, "z": 150, "radius": 840, "bearing": 0}
+    ]
+  },
+  "events": [
+    {"id": "coastal-rain", "kind": "rain", "cycle": 22, "x": 70, "z": 310, "radius": 300, "bearing": 12, "strength": 3}
+  ]
+}

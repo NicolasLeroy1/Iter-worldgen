@@ -1,0 +1,20 @@
+{
+  "id": "tectonic-grove",
+  "title": "Le bois du rift",
+  "description": "Un fossé tectonique s’ouvre entre deux épaulements. Des racines épaisses soulèvent la première rive. Un mycélium en réseau colonise la seconde.",
+  "compare": {"start": 20, "end": 66},
+  "probe": [-64, 56],
+  "view": {"cycles": -1, "focus": -1, "layer": "relief"},
+  "recipe": {
+    "model": "workbench",
+    "revision": 1,
+    "variation": 81732,
+    "substrate": 1,
+    "passes": [
+      {"kind": "rift", "chapter": "Le fossé", "caption": "Ouverture du rift", "cycles": 20, "strength": 2.4, "x": 0, "z": 0, "radius": 460, "bearing": 28},
+      {"kind": "roots", "chapter": "La rive boisée", "caption": "Croissance des racines géantes", "cycles": 24, "strength": 2.6, "x": -64, "z": 56, "radius": 220, "bearing": 70},
+      {"kind": "mycelium", "chapter": "La rive fongique", "caption": "Expansion du mycélium", "cycles": 22, "strength": 2.2, "x": 120, "z": -24, "radius": 195, "bearing": 130}
+    ]
+  },
+  "events": []
+}

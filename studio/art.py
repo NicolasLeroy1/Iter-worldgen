@@ -14,8 +14,8 @@ def number(value, low, high, name, integral=False):
     return int(value) if integral else value
 
 
-KINDS = {"vent", "ward", "resonance", "wind", "talus", "runoff", "fault", "karst", "flood"}
-LOCAL = {"vent", "ward", "resonance", "fault", "karst", "flood"}
+LOCAL = {"vent", "ward", "resonance", "fault", "karst", "flood", "convergence", "rift", "transform", "roots", "mycelium"}
+KINDS = LOCAL | {"wind", "talus", "runoff"}
 SUBSTRATES = ["Fond marin", "Côte à promontoires", "Terrasses fluviales"]
 
 

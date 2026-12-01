@@ -23,6 +23,11 @@ pub const HARDNESS: [f32; 11] = [
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Fault,
+    Convergence,
+    Rift,
+    Transform,
+    Roots,
+    Mycelium,
     Talus,
     Runoff,
     Vent,
@@ -33,7 +38,7 @@ pub enum Kind {
     Karst,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pass {
     pub kind: Kind,
     pub cycles: usize,
@@ -95,6 +100,16 @@ pub struct Weather {
     pub strength: u32,
     pub bearing: u32,
 }
+impl Weather {
+    pub(crate) fn valid(&self) -> bool {
+        matches!(self.kind.as_str(), "rain" | "ash")
+            && self.x.unsigned_abs() <= 32768
+            && self.z.unsigned_abs() <= 32768
+            && (80..=640).contains(&self.radius)
+            && (1..=5).contains(&self.strength)
+            && self.bearing < 360
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
@@ -152,16 +167,7 @@ impl Recipe {
         if self.steps.unwrap_or(14) > 32 || !(50..=180).contains(&self.uplift.unwrap_or(100)) {
             return Err("Massif steps must be 0–32 and uplift 50–180 percent".into());
         }
-        if self.events.len() > 16
-            || self.events.iter().any(|e| {
-                !matches!(e.kind.as_str(), "rain" | "ash")
-                    || e.x.unsigned_abs() > 32768
-                    || e.z.unsigned_abs() > 32768
-                    || !(80..=640).contains(&e.radius)
-                    || !(1..=5).contains(&e.strength)
-                    || e.bearing >= 360
-            })
-        {
+        if self.events.len() > 16 || self.events.iter().any(|e| !e.valid()) {
             return Err("Invalid rain or ash event".into());
         }
         for (name, mat) in &self.materials {

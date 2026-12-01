@@ -22,7 +22,8 @@ def native_binary():
         return binary
     build = PACKAGE / ".build"
     binary = build / "release" / ("iter-worldgen.exe" if os.name == "nt" else "iter-worldgen")
-    inputs = [PACKAGE / "Cargo.toml", PACKAGE / "Cargo.lock", *(PACKAGE / "src").glob("*")]
+    inputs = [PACKAGE / "Cargo.toml", PACKAGE / "Cargo.lock",
+              *(path for path in (PACKAGE / "src").rglob("*") if path.is_file())]
     if not binary.exists() or any(p.stat().st_mtime_ns > binary.stat().st_mtime_ns for p in inputs):
         subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", build],
                        cwd=PACKAGE, check=True, stdout=sys.stderr)

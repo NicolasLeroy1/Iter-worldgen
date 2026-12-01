@@ -3,7 +3,10 @@ pub mod environment;
 #[cfg(feature = "gpu")]
 mod gpu;
 pub mod grid;
+mod growth;
+mod plates;
 pub mod process;
+pub mod project;
 pub mod protocol;
 pub mod rain;
 pub mod recipe;

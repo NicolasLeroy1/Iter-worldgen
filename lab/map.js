@@ -2,6 +2,10 @@
 const soils = ["#a9986b", "#ead8a3", "#c7916d", "#786f56", "#aab29e", "#e2dfb6", "#787985", "#93929b", "#c6ab86", "#c1d9dc", "#917762"];
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const minerals = soils.map(rgb);
+export const growthLayers = {
+  roots: { name: "Racines", color: "#286648", maxDepth: 64 },
+  mycelium: { name: "Mycélium", color: "#763d7d", maxDepth: 24 }
+};
 const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 function mix(a, b, t) {
   return a.map((v, k) => v + (b[k] - v) * clamp(t));
@@ -11,8 +15,9 @@ function bytes(s) {
 }
 export function unpack(data) {
   for (const key of ["elevation", "ash", "rain", "sections", "sculpt"]) data[key] = new Float32Array(bytes(data[key]).buffer);
-  if (data.water) data.water = new Float32Array(bytes(data.water).buffer);
-  if (data.erosion) data.erosion = new Float32Array(bytes(data.erosion).buffer);
+  for (const key of ["water", "erosion", "roots", "mycelium"]) {
+    if (data[key]) data[key] = new Float32Array(bytes(data[key]).buffer);
+  }
   data.cover = bytes(data.cover);
   return data;
 }
@@ -25,6 +30,9 @@ export function paint(data, layer, bearing, habitats = []) {
     pitch
   } = data;
   const palette = habitats.map(zone => rgb(zone.color));
+  const growth = growthLayers[layer];
+  const growthColor = growth && rgb(growth.color);
+  const growthRange = growth && Math.log1p(growth.maxDepth);
   const land = rgb("#a0b579");
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -64,6 +72,7 @@ export function paint(data, layer, bearing, habitats = []) {
     if (layer === "erosion") color = mix([220, 204, 154], data.erosion[i] > 0 ? [93, 78, 88] : [160, 108, 75], Math.abs(data.erosion[i]) / 16);
     if (data.model==="workbench" && biome) color=mix([179,165,126],[117,117,99],Math.max(0,height)/50);
     if (layer === "water") color = mix([230,223,198], [42,104,144], Math.min(1,Math.log1p(data.water[i])/3));
+    if (growthColor) color = mix([236,231,211], growthColor, Math.log1p(data[layer]?.[i] ?? 0) / growthRange);
     if (layer==="relief" && data.water?.[i]>0.05) color=mix(color,shelf,Math.min(1,data.water[i]/1.5));
     if (layer==="sculpt") color=mix([226,222,199],data.sculpt[i]<0?[152,93,72]:[56,124,120],Math.log1p(Math.abs(data.sculpt[i])*3)/3);
     if (layer === "soil" && biome) color = minerals[cover[k + 1]];
@@ -248,7 +257,7 @@ export function profile(canvas, data, index) {
   ctx.arc(sx, sy(data.elevation[index]), 3, 0, Math.PI * 2);
   ctx.fill();
 }
-export function section(canvas, data, index, span) {
+export function section(canvas, data, index, span, { seaFillsCaves = true, showSurfaceWater = false } = {}) {
   const ctx = canvas.getContext("2d"),
     w = canvas.width,
     h = canvas.height;
@@ -263,8 +272,14 @@ export function section(canvas, data, index, span) {
   }
   const width = span ? clamp(Math.round(span / data.pitch), 2, data.width) : data.width;
   const left = clamp(index - start - Math.floor(width / 2), 0, data.width - width);
-  const ceiling = Math.max(15, ...data.elevation.subarray(start + left, start + left + width)) + 6;
-  const floor = Math.min(-15, ...bed.subarray(left, left + width)) - 8,
+  const surface = data.elevation.subarray(start + left, start + left + width);
+  const water = showSurfaceWater && data.water?.subarray(start + left, start + left + width);
+  const ceiling = Math.max(15, ...(water ? surface.map((height, i) => height + water[i]) : surface)) + 6;
+  let lowerContact = Math.min(-15, ...bed.subarray(left, left + width));
+  for (let n = first; n >= 0 && n < end; n += 5) {
+    if (runs[n] >= start + left && runs[n] < start + left + width) lowerContact = Math.min(lowerContact, runs[n + 2]);
+  }
+  const floor = lowerContact - 8,
     l = 50,
     r = w - 12,
     t = 12,
@@ -294,9 +309,17 @@ export function section(canvas, data, index, span) {
     if (hi <= lo) continue;
     ctx.fillStyle = material < 0 ? "#f8f2d9" : soils[material];
     ctx.fillRect(x, sy(hi), step + 0.5, Math.max(1, sy(lo) - sy(hi)));
-    if (material < 0 && lo < 0) {
+    if (material < 0 && seaFillsCaves && lo < 0) {
       ctx.fillStyle = "#8bb8b2";
       ctx.fillRect(x, sy(Math.min(hi, 0)), step + 0.5, sy(lo) - sy(Math.min(hi, 0)));
+    }
+  }
+  if (water) {
+    ctx.fillStyle = "#528fa7";
+    for (let i = 0; i < water.length; i++) {
+      if (water[i] <= 0.01) continue;
+      const top = sy(surface[i] + water[i]);
+      ctx.fillRect(sx(left + i), top, step + 0.5, Math.max(1, sy(surface[i]) - top));
     }
   }
   const grid = ceiling - floor > 100 ? 25 : 10;

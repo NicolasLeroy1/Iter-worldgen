@@ -1,0 +1,22 @@
+{
+  "id": "volcanic-ridge",
+  "title": "Les deux coulées",
+  "description": "Deux fissures voisines ouvrent successivement. La seconde coulée rencontre le relief de la première. Les pluies tardives remanient leurs abords.",
+  "compare": {"start": 24, "end": 44},
+  "probe": [-80, 52],
+  "view": {"cycles": -1, "focus": -1, "layer": "relief"},
+  "recipe": {
+    "model": "workbench",
+    "revision": 1,
+    "variation": 387341,
+    "substrate": 0,
+    "passes": [
+      {"kind": "vent", "chapter": "Le premier édifice", "caption": "Une fissure forme une crête de basalte", "cycles": 24, "strength": 6.1, "x": -110, "z": 0, "radius": 480, "bearing": 83},
+      {"kind": "vent", "chapter": "La déviation", "caption": "La coulée suivante bute contre le relief", "cycles": 20, "strength": 5.2, "x": -80, "z": 52, "radius": 380, "bearing": 137},
+      {"kind": "runoff", "chapter": "Après les feux", "caption": "Les pluies incisent les flancs", "cycles": 12, "strength": 2.8, "x": -30, "z": 25, "radius": 690, "bearing": 0}
+    ]
+  },
+  "events": [
+    {"id": "volcanic-rain", "kind": "rain", "cycle": 44, "x": -190, "z": 90, "radius": 320, "bearing": 45, "strength": 4}
+  ]
+}

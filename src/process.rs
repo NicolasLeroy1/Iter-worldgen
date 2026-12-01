@@ -70,17 +70,43 @@ pub(crate) fn drain(g: &Grid, top: &[f32], weights: &[f32]) -> Drainage {
 }
 /// The mountain model exports detached material at the edge of its drainage budget.
 pub fn mountain(g: &mut Grid, steps: u32) -> f64 {
+    let weights = vec![1.; g.bed.len()];
+    mountain_with_weights(g, steps, &weights, false)
+}
+
+pub(crate) fn mountain_with_masks(g: &mut Grid, steps: u32, influence: Option<&[u8]>) -> f64 {
+    let weights: Vec<_> = g
+        .active
+        .iter()
+        .enumerate()
+        .map(|(i, active)| {
+            if *active {
+                influence.map_or(1., |mask| f32::from(mask[i]) / 255.)
+            } else {
+                0.
+            }
+        })
+        .collect();
+    mountain_with_weights(g, steps, &weights, true)
+}
+
+fn mountain_with_weights(
+    g: &mut Grid,
+    steps: u32,
+    weights: &[f32],
+    respect_protection: bool,
+) -> f64 {
     let n = g.bed.len();
-    let weights = vec![1.; n];
     let mut removed = 0.;
     for _ in 0..steps {
         let top = g.heights();
-        let d = drain(g, &top, &weights);
+        let d = drain(g, &top, weights);
         for i in 0..n {
             let k = d.to[i];
             if k != usize::MAX {
                 let amount = ((top[i] - top[k]) * 0.35)
-                    .min(4. * d.flow[i].sqrt() * d.grade[i] / (0.65 + 0.65 * g.cohesion[i]));
+                    .min(4. * d.flow[i].sqrt() * d.grade[i] / (0.65 + 0.65 * g.cohesion[i]))
+                    * weights[i];
                 let loose = amount.min(g.sediment[i]);
                 g.sediment[i] -= loose;
                 g.ash[i] = (g.ash[i] - loose).max(0.);
@@ -92,8 +118,12 @@ pub fn mountain(g: &mut Grid, steps: u32) -> f64 {
         for i in 0..n {
             for (x, z) in [(1, 0), (0, 1)] {
                 if let Some(k) = g.offset(i, x, z) {
+                    if respect_protection && !(g.active[i] && g.active[k]) {
+                        continue;
+                    }
                     let h = top[i] - top[k];
-                    let a = h.signum() * (h.abs() - 0.7 * g.pitch).max(0.) * 0.12;
+                    let source_weight = if h >= 0. { weights[i] } else { weights[k] };
+                    let a = h.signum() * (h.abs() - 0.7 * g.pitch).max(0.) * 0.12 * source_weight;
                     g.bed[i] -= a;
                     g.bed[k] += a;
                 }
@@ -247,49 +277,139 @@ pub fn replay(
             break;
         }
         remaining -= ticks;
+        let mut pass = PassState::new(g, op, None, false);
+        pass.advance(g, op, seed, ticks, backend)?;
+        budgets.push(pass.record(g, op));
+    }
+    Ok(budgets)
+}
+
+/// Retains the phase and full-pass accounting when a pass is evaluated in segments.
+#[derive(Clone)]
+pub(crate) struct PassState {
+    pub(crate) tick: usize,
+    pub(crate) external_solid: f64,
+    pub(crate) phase_start: usize,
+    start: Vec<f32>,
+    initial_void: f64,
+    weights: Vec<f32>,
+    cells: Vec<usize>,
+    flood_source: Vec<f32>,
+    flood_over_protection: bool,
+    water_before: f64,
+    feed_per_cycle: f64,
+    added: f64,
+    moved: f64,
+    up: f64,
+    down: f64,
+    shifted_columns: usize,
+    dissolved: f64,
+}
+
+impl PassState {
+    pub(crate) fn new(g: &Grid, op: &Pass, influence: Option<&[u8]>, project_mode: bool) -> Self {
+        let flood_over_protection = project_mode && op.kind == Kind::Flood;
         let start = g.heights();
-        let initial_void: f64 = (0..start.len())
+        let initial_void = (0..start.len())
             .map(|i| f64::from(g.void_thickness(i)))
             .sum();
-        let n = start.len();
-        let r = op.radius as f32;
-        let axis = op.axis();
-        let weights: Vec<_> = (0..n)
+        let radius = op.radius as f32;
+        let weights: Vec<_> = (0..start.len())
             .map(|i| {
+                if !(if flood_over_protection {
+                    g.inside_rim(i)
+                } else {
+                    g.active[i]
+                }) {
+                    return 0.;
+                }
                 let (x, z) = g.pos(i);
-                if !g.active[i] {
-                    0.
-                } else if r == 0. {
+                let radial = if radius == 0. {
                     1.
                 } else {
-                    1. - smooth(0.72, 1., (x - op.x as f32).hypot(z - op.z as f32) / r)
-                }
+                    1. - smooth(0.72, 1., (x - op.x as f32).hypot(z - op.z as f32) / radius)
+                };
+                radial * influence.map_or(1., |mask| f32::from(mask[i]) / 255.)
             })
             .collect();
-        let cells: Vec<_> = (0..n).filter(|&i| weights[i] > 0.).collect();
-        let (mut added, mut moved, mut up, mut down, mut dissolved) = (0., 0., 0., 0., 0.);
-        let water_before: f64 = g.water.iter().map(|&v| v as f64).sum();
-        let mut feed = 0.;
-        if op.kind == Kind::Flood {
-            let source: Vec<_> = (0..n)
+        let cells = (0..start.len()).filter(|&i| weights[i] > 0.).collect();
+        let flood_source = if op.kind == Kind::Flood {
+            (0..start.len())
                 .map(|i| {
                     let (x, z) = g.pos(i);
                     let d = (x - op.x as f32).hypot(z - op.z as f32);
-                    weights[i] * op.strength * (-5. * (d / r).powi(2)).exp()
+                    weights[i] * op.strength * (-5. * (d / radius).powi(2)).exp()
                 })
-                .collect();
-            feed = source.iter().map(|&v| v as f64).sum::<f64>() * ticks as f64;
-            crate::water::flood(g, &source, ticks, backend)?;
+                .collect()
         } else {
-            for tick in 0..ticks {
+            Vec::new()
+        };
+        let feed_per_cycle = flood_source.iter().map(|&v| v as f64).sum();
+        Self {
+            tick: 0,
+            external_solid: 0.,
+            phase_start: 0,
+            start,
+            initial_void,
+            weights,
+            cells,
+            flood_source,
+            flood_over_protection,
+            water_before: g.water.iter().map(|&v| v as f64).sum(),
+            feed_per_cycle,
+            added: 0.,
+            moved: 0.,
+            up: 0.,
+            down: 0.,
+            shifted_columns: 0,
+            dissolved: 0.,
+        }
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        g: &mut Grid,
+        op: &Pass,
+        seed: u32,
+        ticks: usize,
+        backend: &str,
+    ) -> Result<(), String> {
+        let phase = self.phase_start + self.tick;
+        debug_assert!(phase + ticks <= op.cycles);
+        if op.kind == Kind::Flood {
+            if self.flood_over_protection {
+                crate::water::flood_project(g, &self.flood_source, ticks);
+            } else {
+                crate::water::flood(g, &self.flood_source, ticks, backend)?;
+            }
+        } else {
+            let n = self.start.len();
+            let r = op.radius as f32;
+            let axis = op.axis();
+            let weights = &self.weights;
+            for tick in phase..phase + ticks {
+                match op.kind {
+                    Kind::Convergence | Kind::Rift | Kind::Transform => {
+                        let motion = crate::plates::advance(g, op, weights, &self.cells, tick);
+                        self.up += motion.uplift;
+                        self.down += motion.subsidence;
+                        self.shifted_columns += motion.shifted_cells;
+                        continue;
+                    }
+                    Kind::Roots | Kind::Mycelium => {
+                        self.up += crate::growth::advance(g, op, &self.cells, weights, tick, seed);
+                        continue;
+                    }
+                    _ => {}
+                }
                 let top = g.heights();
                 if op.kind == Kind::Vent {
-                    added += vent(g, op, &top, &weights, tick, seed);
+                    self.added += vent(g, op, &top, weights, tick, seed);
                     continue;
                 }
                 let mut tr = Transport::new(n);
-                let drainage = (op.kind == Kind::Runoff).then(|| drain(g, &top, &weights));
-                for &i in &cells {
+                let drainage = (op.kind == Kind::Runoff).then(|| drain(g, &top, weights));
+                for &i in &self.cells {
                     let w = weights[i];
                     let force = op.strength * w;
                     let (x, z) = g.pos(i);
@@ -312,8 +432,8 @@ pub fn replay(
                                 interval[0] += slip;
                                 interval[1] += slip
                             }
-                            up += slip.max(0.) as f64;
-                            down += (-slip).max(0.) as f64;
+                            self.up += slip.max(0.) as f64;
+                            self.down += (-slip).max(0.) as f64;
                         }
                         Kind::Karst => {
                             let along = (dx * axis.0 + dz * axis.1) / r;
@@ -326,7 +446,7 @@ pub fn replay(
                             .max(0.);
                             let cut = force * channel * weather * (1.15 - hardness) * g.rain[i];
                             let mid = g.original[i] + g.displacement[i] - r * 0.12;
-                            dissolved += f64::from(g.dissolve_seam(i, mid, cut));
+                            self.dissolved += f64::from(g.dissolve_seam(i, mid, cut));
                         }
                         Kind::Runoff => {
                             let d = drainage.as_ref().unwrap();
@@ -433,35 +553,62 @@ pub fn replay(
                                 )
                             }
                         }
-                        Kind::Flood | Kind::Vent => unreachable!(),
+                        Kind::Flood
+                        | Kind::Vent
+                        | Kind::Convergence
+                        | Kind::Rift
+                        | Kind::Transform
+                        | Kind::Roots
+                        | Kind::Mycelium => unreachable!(),
                     }
                 }
-                moved += tr.moved;
+                self.moved += tr.moved;
                 for i in 0..n {
                     g.sediment[i] = (g.sediment[i] + tr.sediment[i]).max(0.);
                     g.ash[i] = (g.ash[i] + tr.ash[i]).clamp(0., g.sediment[i]);
                 }
             }
         }
-        g.change = (0..n).map(|i| g.top(i) - start[i]).collect();
-        let final_void: f64 = (0..n).map(|i| f64::from(g.void_thickness(i))).sum();
-        let net = g.change.iter().map(|&v| v as f64).sum::<f64>() + initial_void - final_void;
+        self.tick += ticks;
+        Ok(())
+    }
+
+    pub(crate) fn record(&self, g: &mut Grid, op: &Pass) -> Value {
+        g.change = (0..self.start.len())
+            .map(|i| g.top(i) - self.start[i])
+            .collect();
+        let final_void: f64 = (0..self.start.len())
+            .map(|i| f64::from(g.void_thickness(i)))
+            .sum();
+        let net = g.change.iter().map(|&v| v as f64).sum::<f64>() + self.initial_void
+            - final_void
+            - self.external_solid;
         let area = f64::from(g.pitch).powi(2);
-        let mut record = json!({"kind":op.kind,"cycles":ticks,"cells":cells.len(),"added_m3":added*area,"moved_m3":moved*area,"balance_m3":(net-added-up+down+dissolved)*area});
-        if op.kind == Kind::Fault {
-            record["uplift_m3"] = json!(up * area);
-            record["subsidence_m3"] = json!(down * area);
+        let mut record = json!({"kind":op.kind,"cycles":self.tick,"cells":self.cells.len(),"added_m3":self.added*area,"moved_m3":self.moved*area,"balance_m3":(net-self.added-self.up+self.down+self.dissolved)*area});
+        if matches!(
+            op.kind,
+            Kind::Fault | Kind::Convergence | Kind::Rift | Kind::Transform
+        ) {
+            record["uplift_m3"] = json!(self.up * area);
+            record["subsidence_m3"] = json!(self.down * area);
+        }
+        if op.kind == Kind::Transform {
+            record["shifted_column_steps"] = json!(self.shifted_columns);
+        }
+        if matches!(op.kind, Kind::Roots | Kind::Mycelium) {
+            record["growth_m3"] = json!(self.up * area);
+            record["uplift_m3"] = json!(self.up * area);
         }
         if op.kind == Kind::Karst {
-            record["dissolved_m3"] = json!(dissolved * area);
+            record["dissolved_m3"] = json!(self.dissolved * area);
         }
         if op.kind == Kind::Flood {
+            let feed = self.feed_per_cycle * self.tick as f64;
             record["water_added_m3"] = json!(feed * area);
             record["water_balance_m3"] = json!(
-                (g.water.iter().map(|&v| v as f64).sum::<f64>() - water_before - feed) * area
+                (g.water.iter().map(|&v| v as f64).sum::<f64>() - self.water_before - feed) * area
             );
         }
-        budgets.push(record);
+        record
     }
-    Ok(budgets)
 }

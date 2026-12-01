@@ -110,9 +110,16 @@ pub fn bank(v: Value) -> Result<Value, String> {
     let cut: Vec<_> = (0..n)
         .map(|i| bed[3 * i] + g.displacement[i] - g.bed[i])
         .collect();
-    Ok(
-        json!({"surface":floats(&g.heights()),"erosion":floats(&cut),"sediment":floats(&g.sediment),"lava":floats(&g.lava),"ash":floats(&g.ash),"displacement":floats(&g.displacement),"water":floats(&g.water),"sections":floats(&sections(&g)),"last_change":floats(&g.change),"budgets":budgets}),
-    )
+    let mut result = json!({"surface":floats(&g.heights()),"erosion":floats(&cut),"sediment":floats(&g.sediment),"lava":floats(&g.lava),"ash":floats(&g.ash),"displacement":floats(&g.displacement),"water":floats(&g.water),"sections":floats(&sections(&g)),"last_change":floats(&g.change),"budgets":budgets});
+    add_growth_fields(&mut result, &g);
+    Ok(result)
+}
+fn add_growth_fields(survey: &mut Value, g: &Grid) {
+    for (name, field) in [("roots", &g.roots), ("mycelium", &g.mycelium)] {
+        if field.iter().any(|&v| v > 0.) {
+            survey[name] = json!(floats(field));
+        }
+    }
 }
 #[derive(Deserialize)]
 struct Request {
@@ -160,6 +167,10 @@ fn sections(g: &Grid) -> Vec<f32> {
 }
 pub fn sample(v: Value) -> Result<Value, String> {
     let (r, g, budgets, removed) = simulate(v)?;
+    Ok(survey(&r, &g, &budgets, removed))
+}
+
+pub(crate) fn survey(r: &Recipe, g: &Grid, budgets: &[Value], removed: f64) -> Value {
     let elevation = g.heights();
     let cover: Vec<_> = elevation
         .iter()
@@ -168,8 +179,9 @@ pub fn sample(v: Value) -> Result<Value, String> {
         .collect();
     let mut out = json!({"model":r.model,"recipe":r,"width":g.width,"height":g.height,"pitch":g.pitch,
         "origin":[g.origin[0]-g.pitch/2.,g.origin[1]-g.pitch/2.],"regions":[],"places":[],"cover":B64.encode(cover),
-        "sections":floats(&sections(&g)),"elevation":floats(&elevation),"sculpt":floats(&g.change),"rain":floats(&g.rain),"ash":floats(&g.initial_ash),"mobile_ash":floats(&g.ash),"water":floats(&g.water),
+        "sections":floats(&sections(g)),"elevation":floats(&elevation),"sculpt":floats(&g.change),"rain":floats(&g.rain),"ash":floats(&g.initial_ash),"mobile_ash":floats(&g.ash),"water":floats(&g.water),
         "ash_emitted":g.ash_emitted,"ash_exported":g.ash_exported,"budgets":budgets});
+    add_growth_fields(&mut out, g);
     if r.model == "massif" {
         out["erosion"] = json!(floats(
             &(0..elevation.len())
@@ -179,7 +191,7 @@ pub fn sample(v: Value) -> Result<Value, String> {
         out["uplifted"] = json!(floats(&g.original));
         out["eroded_volume"] = json!(removed);
     }
-    Ok(out)
+    out
 }
 pub fn volume(v: Value) -> Result<Vec<u8>, String> {
     let get = |key: &str| v.get(key).and_then(Value::as_f64).map(|v| v as f32);

@@ -1,6 +1,7 @@
-import { unpack, paint, frame, cell, draw, profile, section } from "./map.js";
+import { unpack, paint, frame, cell, draw, profile, section, growthLayers } from "./map.js";
 import { sculptEditor } from "./sculpt.js";
 import { studio } from "./story.js";
+import { mountProjectStudio } from "./project.js";
 const $ = id => document.getElementById(id);
 const map = $("map");
 const models = new Map();
@@ -26,8 +27,12 @@ const layers = {
 layers.water = ["Eau libre", "Sec", "#e6dfc6,#2a6890", "Eau profonde"];
 layers.erosion = ["Érosion", "Dépôt", "#ac8768,#d9cc98,#605258", "Incision"];
 layers.sculpt = ["Décapage et dépôt", "Perte", "#985d48,#e2dec7,#387c78", "Gain · dernière opération"];
+for (const [key, { name, color, maxDepth }] of Object.entries(growthLayers)) {
+  layers[key] = [name, "Épaisseur équivalente · 0 m", "#ece7d3," + color, "≥ " + maxDepth + " m"];
+}
 const model = () => data?.model;
 const isMassif = () => data?.model === "massif";
+const supportsGrowth = key => data?.[key] || models.get(model())?.operations?.includes(key);
 let recipe = null,
   data = null,
   raster = null,
@@ -80,6 +85,8 @@ function redraw() {
   if (layer === "soil") $("point-name").textContent = zone ? ["Limon", "Sable", "Argile", "Tourbe", "Gravier", "Craie", "Basalte", "Argilite", "Grès", "Glace de mer", "Limon cendreux"][soil] : "Fond marin";
   if (model()==="workbench" && layer!=="soil") $("point-name").textContent=data.elevation[i]>0?"Terre émergée":"Fond marin";
   if (layer==="water") $("point-name").textContent=data.water[i].toLocaleString("fr",{maximumFractionDigits:2})+" m d’eau";
+  if (growthLayers[layer]) $("point-name").textContent = growthLayers[layer].name + " · "
+    + (data[layer]?.[i] ?? 0).toLocaleString("fr", {maximumFractionDigits: 2}) + " m d’épaisseur équivalente";
   if (layer==="sculpt") $("point-name").textContent=(data.sculpt[i]>0?"+":"")+data.sculpt[i].toLocaleString("fr",{maximumFractionDigits:2})+" m";
   profile($("profile"), data, i);
 }
@@ -97,7 +104,9 @@ function lightMap() {
   }
   if (layer === "soil") ramp.style.background = "linear-gradient(90deg,#ead8a3 25%,#c7916d 25% 50%,#786f56 50% 75%,#787985 75%)";
   for (const b of $("layers").children) {
-    b.hidden = b.dataset.layer === "water" ? !data?.water : b.dataset.layer === "erosion" ? !isMassif() : b.dataset.layer === "soil" && isMassif();
+    const key = b.dataset.layer;
+    b.hidden = key === "water" && !data?.water || key === "erosion" && !isMassif()
+      || key === "soil" && isMassif() || growthLayers[key] && !supportsGrowth(key);
     b.setAttribute("aria-pressed", String(b.textContent === name));
   }
   if (data) raster = paint(data, layer, Number($("light").value), models.get(model())?.habitats);
@@ -258,7 +267,8 @@ async function load(next, targetFocus, reference = false, tick = -1, reset = fal
     $("focus").replaceChildren(option("Tout le terrain", -1), ...data.regions.map((pin, i) => option(pin.name, i)));
     $("focus").closest("label").hidden = !data.regions.length;
     $("focus").value = String(focus);
-    if (layer === "water" && !data.water || isMassif() && layer === "soil" || !isMassif() && layer === "erosion") layer = "relief";
+    if (layer === "water" && !data.water || isMassif() && layer === "soil" || !isMassif() && layer === "erosion"
+      || growthLayers[layer] && !supportsGrowth(layer)) layer = "relief";
     $("area-name").textContent = focus < 0 ? (recipe.title || models.get(model()).label) : data.regions[focus].name;
     editor.sync(recipe,data,tick,reset||changedModel,models.get(model()).operations);
     formFromRecipe();
@@ -444,14 +454,14 @@ function panel(name) {
 for (const id of ["story","sculpt","world"]) $("tab-"+id).onclick=()=>panel(id);
 $("dem").onclick=()=>{
   // ESRI ASCII Grid stores north first. GIS northing is the negative of world Z.
-  const key={relief:"elevation",soil:"cover",rain:"rain",water:"water",ash:"ash",erosion:"erosion",sculpt:"sculpt"}[layer];
+  const key = {relief:"elevation", soil:"cover"}[layer] || layer;
   const rows=["ncols "+data.width,"nrows "+data.height,"xllcorner "+data.origin[0],
     "yllcorner "+(-data.origin[1]-data.height*data.pitch),"cellsize "+data.pitch,"NODATA_value -9999"];
   for(let y=0;y<data.height;y++){
     const row=[];
     for(let x=0;x<data.width;x++){
       const i=y*data.width+x;
-      row.push(key==="cover" ? data.cover[4*i+1] : data[key][i].toFixed(5));
+      row.push(key==="cover" ? data.cover[4*i+1] : (data[key]?.[i] ?? 0).toFixed(5));
     }
     rows.push(row.join(" "));
   }
@@ -486,6 +496,7 @@ new ResizeObserver(redraw).observe(map);
 lightMap();
 updateTools();
 const query = new URLSearchParams(location.search);
+mountProjectStudio({ legacyRecipe: () => recipe, download });
 const firstModel = query.get("model");
 panel(firstModel ? "sculpt" : "story");
 artist.start(query.get("motif")).then(initial => {

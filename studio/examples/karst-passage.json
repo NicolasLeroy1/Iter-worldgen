@@ -1,0 +1,32 @@
+{
+  "id": "karst-passage",
+  "title": "Le passage sous la craie",
+  "description": "Une eau captive dissout la roche sous le versant. Un chantier rejoint cette galerie depuis le bas du relief et laisse son prolongement sous un toit.",
+  "compare": {"start": 20, "end": 32},
+  "probe": [200, 176],
+  "view": {"cycles": -1, "focus": -1, "layer": "relief"},
+  "recipe": {
+    "model": "workbench",
+    "revision": 1,
+    "variation": 181733,
+    "substrate": 1,
+    "materials": {
+      "chalk": {"cohesion": 0.44, "weathering": 1.65},
+      "mudstone": {"cohesion": 0.69, "weathering": 1.15}
+    },
+    "passes": [
+      {"kind": "karst", "chapter": "Le réseau souterrain", "caption": "L’eau dissout une couche sous le versant", "cycles": 20, "strength": 1.55, "x": 208, "z": 180, "radius": 260, "bearing": 140}
+    ]
+  },
+  "events": [
+    {
+      "id": "karst-access",
+      "kind": "excavate",
+      "cycle": 20,
+      "duration": 12,
+      "radius": 20,
+      "depth": 28,
+      "path": [[-32, -84], [48, -14], [104, 60], [154, 116], [188, 156]]
+    }
+  ]
+}

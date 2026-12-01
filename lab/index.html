@@ -7,6 +7,7 @@
    Iter Worldgen · Atelier de paysages
   </title>
   <link href="/atlas.css" rel="stylesheet"/>
+  <link href="/project.css" rel="stylesheet"/>
   <script src="/atlas.js" type="module">
   </script>
  </head>
@@ -23,7 +24,8 @@
    <span class="division">
     Atelier de paysages
    </span>
-   <div class="files">
+   <button id="project-toggle" type="button" aria-pressed="false">Projets</button>
+   <div class="files" id="legacy-files">
     <button id="open">
      Ouvrir une recette
     </button>
@@ -32,8 +34,15 @@
      Exporter la recette ↓
     </button>
    </div>
+   <div class="files project-files" id="project-files" hidden>
+    <button id="project-blank" type="button">Nouveau</button>
+    <button id="project-open" type="button">Ouvrir un projet</button>
+    <input id="project-file" type="file" accept=".iwg,.json,application/zip,application/json" hidden>
+    <button id="project-save" type="button" disabled>Enregistrer .iwg</button>
+    <button id="project-export" type="button" disabled>Exporter DCC ↓</button>
+   </div>
   </header>
-  <main>
+  <main id="legacy-workspace">
    <aside aria-label="Édition de la carte">
     <label class="model">Modèle de terrain
      <select id="model" disabled></select>
@@ -313,6 +322,196 @@
       </canvas>
      </div>
     </footer>
+   </article>
+  </main>
+  <main id="project-workspace" class="project-workspace" hidden>
+   <aside class="project-sidebar" aria-label="Outils du projet">
+    <div class="project-sidebar-header">
+     <span>Outils du projet</span>
+     <div class="project-history" role="group" aria-label="Historique du projet">
+      <button id="project-undo" type="button" title="Annuler" aria-label="Annuler" disabled>↶</button>
+      <button id="project-redo" type="button" title="Rétablir" aria-label="Rétablir" disabled>↷</button>
+     </div>
+    </div>
+    <div class="project-tabs" role="group" aria-label="Outils du projet">
+     <button type="button" data-project-tab="events" aria-controls="project-events" aria-pressed="true">Événements</button>
+     <button type="button" data-project-tab="masks" aria-controls="project-masks" aria-pressed="false">Masques</button>
+     <button type="button" data-project-tab="terrain" aria-controls="project-terrain" aria-pressed="false">Terrain</button>
+     <button type="button" data-project-tab="scenes" aria-controls="project-scenes" aria-pressed="false">Scènes</button>
+    </div>
+    <section class="project-panel" id="project-events" aria-label="Événements">
+     <div class="project-panel-heading">
+      <h2>Séquence</h2>
+      <button id="project-new-event" type="button">Nouveau geste</button>
+     </div>
+     <ol id="project-steps" class="project-steps" aria-label="Événements et cycles"></ol>
+     <form id="project-event-form" class="project-form">
+      <label>Processus<select name="kind" required></select></label>
+      <p class="project-help" id="project-event-help"></p>
+      <button id="project-brush" type="button" aria-pressed="false" aria-describedby="project-brush-hint" aria-controls="project-map">Pinceau sur la carte</button>
+      <p class="project-help" id="project-brush-hint" hidden>Un clic applique ce processus à cet endroit, au cycle affiché.</p>
+      <div class="pair project-event-labels">
+       <label>Nom <input name="caption" maxlength="80" type="text"></label>
+       <label>Chapitre <input name="chapter" maxlength="80" type="text"></label>
+      </div>
+      <div id="project-passage-fields">
+       <label>Durée (cycles)<input name="cycles" type="number" min="1" max="48" step="1" value="6"></label>
+      </div>
+      <div id="project-weather-fields" hidden>
+       <label>Cycle d’application<input name="cycle" type="number" min="0" max="128" step="1" value="0"></label>
+      </div>
+      <label>Intensité<input name="strength" type="number" min="0.1" max="8" step="any" value="1" required></label>
+      <div id="project-located-fields">
+       <div class="pair">
+        <label>Centre X (m)<input name="x" type="number" min="-32768" max="32768" value="0" step="1"></label>
+        <label>Centre Z (m)<input name="z" type="number" min="-32768" max="32768" value="0" step="1"></label>
+        <label>Rayon (m)<input name="radius" type="number" min="0" max="1600" step="1" value="240"></label>
+        <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0"></label>
+       </div>
+       <button id="project-place" class="project-place" type="button" aria-pressed="false">Placer sur la carte</button>
+      </div>
+      <div id="project-excavation-fields" hidden>
+       <div class="pair">
+        <label>Arrivée X (m)<input name="end_x" type="number" min="-32768" max="32768" step="1" value="160"></label>
+        <label>Arrivée Z (m)<input name="end_z" type="number" min="-32768" max="32768" step="1" value="0"></label>
+       </div>
+       <button id="project-place-end" class="project-place" type="button" aria-pressed="false">Placer l’arrivée sur la carte</button>
+       <label>Profondeur (m)<input name="depth" type="number" min="0.01" max="2048" step="any" value="10"></label>
+      </div>
+      <button class="primary" id="project-event-submit" type="submit">Appliquer au terrain affiché</button>
+     </form>
+     <output id="project-event-budget" class="project-help project-event-budget" hidden></output>
+     <details id="project-motif-panel" class="project-disclosure">
+      <summary>Placer un motif</summary>
+      <form id="project-motif-form" class="project-form">
+       <label>Motif<select name="motif" required></select></label>
+       <p id="project-motif-trace" class="project-help"></p>
+       <label>Charger un motif JSON<input id="project-motif-file" type="file" accept=".json,application/json"></label>
+       <div class="pair">
+        <label>Centre X (m)<input name="x" type="number" min="-32768" max="32768" step="1" value="0" required></label>
+        <label>Centre Z (m)<input name="z" type="number" min="-32768" max="32768" step="1" value="0" required></label>
+       </div>
+       <button id="project-motif-probe" type="button">Utiliser le point mesuré</button>
+       <div class="pair">
+        <label>Rayon (m)<input name="radius" type="number" min="120" max="1100" step="1" value="550" required></label>
+        <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0" required></label>
+       </div>
+       <div class="pair">
+        <label>Intensité relative<input name="intensity" type="number" min="0.25" max="1.25" step="any" value="1" required></label>
+        <label>Durée relative<input name="duration" type="number" min="0.25" max="1" step="any" value="1" required></label>
+       </div>
+       <button id="project-motif-append" type="submit" disabled>Appliquer le motif au cycle affiché</button>
+      </form>
+     </details>
+    </section>
+    <section class="project-panel" id="project-masks" aria-labelledby="project-mask-heading" hidden>
+     <h2 id="project-mask-heading">Masques de terrain</h2>
+     <div class="project-form">
+      <label>Masque <select id="project-mask-kind"><option value="protection">Protection de la matière</option><option value="influence">Influence des processus</option></select></label>
+      <label>Outil <select id="project-mask-tool"><option value="paint">Pinceau</option><option value="erase">Gomme</option></select></label>
+      <label class="project-mask-radius" for="project-mask-radius">Rayon du pinceau <output id="project-mask-radius-label" for="project-mask-radius">60 m</output></label>
+      <input id="project-mask-radius" type="range" min="4" max="300" step="1" value="60">
+      <p class="project-help" id="project-stroke-help">Tracez sur la carte pour peindre le masque sélectionné.</p>
+      <button id="project-mask-clear" type="button">Réinitialiser ce masque</button>
+     </div>
+    </section>
+    <section class="project-panel" id="project-terrain" aria-label="Terrain" hidden>
+     <h2>Substrat et échelle</h2>
+     <form id="project-terrain-form" class="project-form">
+      <label>Graine<input name="seed" type="number" min="0" max="2147483647" step="1" required></label>
+      <label>Substrat<select name="substrate"><option value="0">Fond marin</option><option value="1">Plateau côtier</option><option value="2">Terrasses fluviales</option></select></label>
+      <div class="pair">
+       <label>Largeur (pts)<input name="width" type="number" min="17" max="513" step="1" required></label>
+       <label>Hauteur (pts)<input name="height" type="number" min="17" max="513" step="1" required></label>
+      </div>
+      <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" required></label>
+      <button type="submit">Appliquer au terrain</button>
+      <button id="project-remove-height" type="button" hidden>Revenir au substrat généré</button>
+     </form>
+     <details class="project-disclosure">
+      <summary>Importer une carte d’altitude</summary>
+      <form id="project-height-form" class="project-form">
+       <label>Fichier EXR ou PNG 16 bits<input name="file" type="file" accept=".exr,.png,image/png,image/x-exr" required></label>
+       <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" value="4" required></label>
+       <div class="pair">
+        <label>Altitude min. (m)<input name="min_height" type="number" step="any" placeholder="PNG"></label>
+        <label>Altitude max. (m)<input name="max_height" type="number" step="any" placeholder="PNG"></label>
+       </div>
+       <p class="project-help">Renseignez les deux altitudes pour un PNG. Les valeurs d’un EXR sont lues en mètres.</p>
+       <button type="submit">Importer le relief</button>
+      </form>
+     </details>
+     <details class="project-disclosure">
+      <summary>Propriétés des matériaux</summary>
+      <form id="project-material-form" class="project-form">
+       <label>Matériau<select name="material" required></select></label>
+       <div class="pair">
+        <label>Cohésion<input name="cohesion" type="number" min="0" max="1" step="any" required></label>
+        <label>Altérabilité<input name="weathering" type="number" min="0" max="4" step="any" required></label>
+       </div>
+       <div class="project-form-actions">
+        <button type="submit">Appliquer</button>
+        <button id="project-material-default" type="button">Rétablir</button>
+       </div>
+      </form>
+     </details>
+    </section>
+    <section class="project-panel" id="project-scenes" aria-labelledby="project-scenes-heading" hidden>
+     <h2 id="project-scenes-heading">Scènes de référence</h2>
+     <div id="project-scene-list" class="project-scene-list"></div>
+    </section>
+   </aside>
+   <article class="project-stage" aria-label="Terrain du projet">
+    <header class="project-heading">
+     <label class="project-name-label" for="project-name">Nom du projet</label>
+     <input id="project-name" type="text" placeholder="Terrain sans titre" maxlength="80" autocomplete="off">
+     <output id="project-size" class="project-size"></output>
+     <div class="project-workflows">
+      <div class="project-mode-switch" role="group" aria-label="Mode de travail">
+       <button id="project-mode-step" type="button" aria-pressed="true" aria-controls="project-events">Pas à pas</button>
+       <button id="project-mode-pipeline" type="button" aria-pressed="false" aria-controls="project-events">Pipeline</button>
+      </div>
+      <button id="project-run-pipeline" class="primary" type="button" hidden>Exécuter toute la recette</button>
+      <button id="project-download-recipe" type="button" hidden>Exporter la recette JSON</button>
+     </div>
+    </header>
+    <div class="project-toolbar">
+     <div class="project-views" role="group" aria-label="Vue du terrain">
+      <button type="button" data-project-view="map" aria-pressed="true">Carte</button>
+      <button type="button" data-project-view="3d" aria-pressed="false">Relief 3D</button>
+      <button type="button" data-project-view="caves" aria-pressed="false">Cavités</button>
+      <button type="button" data-project-view="section" aria-pressed="false">Coupe</button>
+     </div>
+     <div class="project-view-controls">
+      <label class="project-layer-label" for="project-layer">Couche<select id="project-layer">
+       <option value="relief">Relief</option><option value="soil">Matériaux</option><option value="water">Eau libre</option><option value="rain">Pluie</option><option value="ash">Cendres</option><option value="sculpt">Érosion et dépôt</option>
+       <option value="roots">Racines · épaisseur (m)</option><option value="mycelium">Mycélium · épaisseur (m)</option>
+      </select></label>
+      <label class="project-preview-label"><input id="project-preview" type="checkbox"> Aperçu rapide</label>
+     </div>
+    </div>
+    <div class="plate project-plate">
+     <canvas id="project-map" aria-label="Carte interactive du projet orientée au nord" tabindex="0"></canvas>
+     <canvas id="project-orbit" aria-label="Vue orbitale 3D du terrain" tabindex="0" hidden></canvas>
+     <canvas id="project-cut" aria-label="Coupe ouest–est du terrain, des vides et des dépôts" width="1200" height="470" hidden></canvas>
+     <div class="project-map-note" id="project-orbit-status" role="status" hidden></div>
+    </div>
+    <div class="project-timeline">
+     <label for="project-playhead">Chronologie</label>
+     <input id="project-playhead" type="range" min="0" max="0" step="1" value="0" disabled>
+     <output id="project-cycle" for="project-playhead">0 / 0</output>
+    </div>
+    <footer class="project-inspector">
+     <form id="project-compare-form" class="project-compare">
+      <label>Depuis le cycle<input name="start" type="number" min="0" max="128" step="1" value="0" required></label>
+      <button type="submit">Comparer</button>
+     </form>
+     <output id="project-probe" class="project-probe">Sélectionnez un point sur la carte.</output>
+    </footer>
+    <div class="project-job" aria-label="Calcul du terrain">
+     <span id="project-status" role="status" aria-live="polite"></span>
+     <button id="project-cancel" type="button" hidden>Annuler le calcul</button>
+    </div>
    </article>
   </main>
   <dialog id="section-dialog">

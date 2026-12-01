@@ -22,8 +22,15 @@ The Rust crate owns the sampled substrate, displaced bed, cooled lava, mobile se
 | `resonance` | An expanding magical front loosens material in a moving annulus and pushes it outward. |
 | `ward` | A surge carries erodible rock and loose deposits toward the exposed arc of a circular ward. Transport slows against the rim. The shielded interior stays undisturbed. Bearing points toward the incoming sea. |
 | `fault` | A rupture front travels along the strike. The block on the right rises and the left subsides, carrying their lava and loose cover with them. The budget reports uplift and subsidence separately from transported sediment. |
+| `convergence` | Orient the bearing along a plate boundary. Facing along strike, an overriding ridge rises on the right and a trench subsides on the left. The budget separates uplift and subsidence in m³. |
+| `rift` | Extension lowers a central graben between two rising shoulders. The bearing sets the graben’s long axis. |
+| `transform` | The right flank slips along strike and the left slips in the opposite direction. Slip accumulates in grid steps and carries solid columns with their deposits and cavities. `shifted_column_steps` counts one column moving one grid step. |
+| `roots` | A giant root system grows from the placed seed into neighbouring cells. Thick axes fork into lateral roots. Moisture accelerates growth and harder ground resists it. Local thickening lifts the overlying strata. |
+| `mycelium` | A spreading colony builds a finer network of embedded cords. Moist, compliant ground favours advance and local thickening heaves the terrain. |
 | `flood` | Add water near a source. Neighbouring columns exchange water according to their free-surface heights. The closed domain retains the supplied volume. Inspect depth in **Eau libre**. |
 | `karst` | Moisture dissolves a winding underground seam along strike. Rock properties determine the rate. Cavities merge and thin roofs can break through. Use the section view to see a surviving roof. |
+
+Both growth processes use bearing to orient the network and radius to bound its reach. The optional survey fields `roots` and `mycelium` store the equivalent embedded thickness in metres per cell as little-endian float32. An absent field means zero thickness throughout the survey. Each growth budget reports both embedded volume (`growth_m3`) and the resulting uplift (`uplift_m3`). In this model, one cubic metre of tissue displaces one cubic metre of ground.
 
 An optional `chapter` groups adjacent operations under an artist’s title. An optional `caption` of up to 80 characters names the event behind a pass. A cycle is an authoring unit. Use up to 20 operations of 1–48 cycles each and 128 cycles total. Strength ranges from 0.1 to 8. Local radii range from 40 to 1,600 m. Zero radius covers the active domain for talus, runoff and wind. Bearings turn clockwise from north. This standalone recipe raises a fissure from the sea, then moves its debris with an outward spell.
 
@@ -69,6 +76,48 @@ Build with `cargo build --release --locked`. The library also exposes `protocol:
 The recipe grid stores columns and sparse void intervals. It materializes a regular three-dimensional grid on export. The surge uses its own dense 3D tank. Chunk streaming, arbitrary volumetric brush edits and adaptive octrees are deferred.
 
 To accelerate floods, build with `cargo build --locked --release --features gpu --target-dir .build` and send `"backend":"gpu"`. For the studio, set `ITER_WORLDGEN_BIN` to that executable and `ITER_WORLDGEN_BACKEND=gpu`. A requested GPU flood reports an error if no compute adapter is available.
+
+## Terrain projects
+
+The studio project document has `format: "iter-worldgen-project"`, `revision: 1` and a native `recipe`. Optional fields include `events`, `strokes`, `masks`, `substrate` and `view`. An `.iwg` ZIP stores the metadata in `project.json` and stores numerical assets separately. JSON requests use base64 for those assets.
+
+- `substrate.elevation` is a row-major, little-endian float32 raster in metres. Its dimensions and spacing come from the recipe. `substrate.origin` locates the northwest **corner**. The centre of column `i`, row `j` is `origin + pitch × (i + 0.5, j + 0.5)`.
+- `masks.protection` and `masks.influence` contain one byte per cell. A nonzero protection byte blocks solid changes at that cell, including incoming sediment. Water remains mobile. Influence scales process strength from 0 to 255. Apply masks in the same row order as the substrate.
+- `events` adds dated changes keyed by unique `id` and integer `cycle`. Rain and ash use the existing placement fields and become visible at their boundary cycle. `excavate` takes `radius` and `depth` in metres, a `path` of world X/Z points, and a `duration` in cycles. A single-point operation can use `x` and `z`. A directed cut can also use `length` and `bearing`. The first excavated state appears one cycle after the event starts. The operation reports the material removed from the terrain.
+- `view.cycles` stores the active frame. A value of −1 selects the end. `view.layer` stores the map layer.
+- `strokes` lists gestures in creation order. For example, `{"id":"grove-1","at":8,"process":{"kind":"roots","cycles":6,"strength":1.5,"radius":100,"x":24,"z":36,"bearing":15}}` inserts six growth cycles after displayed cycle 8. Each `at` is measured on the timeline already containing the earlier entries in the list. An interrupted pass or excavation resumes from its previous phase after the gesture. Projects support up to 32 gestures and 128 total cycles.
+
+The Python host dispatches project simulations to the persistent CPU runner. A checkpoint holds the data and phase required for a deterministic resume on the same engine and platform. Edits invalidate the affected suffix. An optional lower-resolution preview keeps the terrain centred at the same world location. Export and comparison use authoritative full-resolution samples.
+
+The standalone `project-sample` command accepts `{project, cycles}` and returns a survey. The `project-stream` command accepts the same request as one JSON line per sample and returns one line containing `{survey}` or `{error}`. A project survey reports `cycle`, `total_cycles`, `events_applied` and the erosion `floor` in metres. With gestures, `base_cycle` locates the playhead on the underlying recipe and `strokes_applied` reports the strokes reached so far.
+
+The local studio exposes these HTTP routes under `/api/v2`.
+
+| Route | Request and result |
+| --- | --- |
+| `GET /scenes`, `GET /scenes/{id}` | Return reference scene metadata or an editable project. |
+| `POST /project/open` | Read a raw `.iwg` file, JSON recipe or portable motif. Returns `{project}`. |
+| `POST /project/save` | Encode `{project}` as an `.iwg` archive. |
+| `POST /heightmap?filename=...&pitch=...` | Read a raw floating-point EXR or 16-bit grayscale PNG. PNG requires `min_height` and `max_height` query parameters. Returns `{substrate}` with the decoded raster, origin and grid dimensions. |
+| `POST /jobs` | Queue `{kind, project, cycles?, start?, preview?, include_field?}`. Kinds are `simulate`, `compare` and `export`. Set `start` to the comparison baseline. Set `preview` on a simulation to request a smaller grid. Comparisons include a signed change raster by default. Returns HTTP 202 and `{id}`. |
+| `GET /jobs/{id}` | Read the job's `status`, `progress` and any `error`. |
+| `GET /jobs/{id}/result` | Read the survey, the comparison JSON or the DCC ZIP after success. |
+| `DELETE /jobs/{id}` | Request cancellation of a queued or running job. |
+
+### Project exchange
+
+The DCC package includes a `manifest.json` and numerical images. Treat their values as linear data. The `Y` channel stores float32 values in row-major order. Rows run from north to south. Columns run from west to east.
+
+| Layer | Value |
+| --- | --- |
+| `height.exr` | Surface elevation above the project datum in metres. |
+| `soil-id.exr` | Surface material index in the manifest palette. |
+| `materials/NN.exr` | Binary mask for one surface material, named in the manifest. |
+| `water-depth.exr` | Free-water depth in metres. |
+| `change.exr` | Signed difference from the selected baseline to the exported cycle, in metres. |
+| `last-operation-delta.exr` | Signed relief change during the active operation, in metres. |
+
+The studio package includes `terrain.glb`. Its terrain and cavity faces share the raster reference frame. X points east, Y points up and Z points south. Units are metres. The geometry follows the faces of the simulation columns and retains their horizontal sampling step. The manifest identifies the assets and records the baseline, exported cycle and engine.
 
 ## Local terrain models
 

@@ -1,7 +1,12 @@
-const operations = {
+export const operations = {
   flood: ["Crue", "Une source alimente la nappe. L’eau se répartit entre les cellules suivant la hauteur de sa surface libre."],
   karst: ["Dissolution karstique", "L’eau dissout une galerie suivant le lit de roche. Une voûte assez mince finit par s’ouvrir."],
   fault: ["Rupture tectonique", "Le front avance suivant l’azimut. La lèvre droite monte, la gauche s’affaisse et les deux conservent leurs dépôts."],
+  convergence: ["Convergence de plaques", "L’azimut oriente la limite entre plaques. En regardant dans ce sens, une chaîne se soulève à droite et une fosse se creuse à gauche."],
+  rift: ["Rift continental", "Les deux flancs se soulèvent tandis que le fossé central s’affaisse. L’azimut fixe l’axe du rift."],
+  transform: ["Faille transformante", "Les deux flancs coulissent parallèlement à la faille. Le flanc droit avance suivant l’azimut. Le décalage devient visible par pas d’une maille."],
+  roots: ["Racines géantes", "Depuis le point planté, de grosses racines se ramifient dans le sous-sol et soulèvent la terre au-dessus de leur trajet. La couche Racines mesure leur épaisseur équivalente."],
+  mycelium: ["Mycélium géant", "Un réseau de filaments progresse depuis le foyer, s’épaissit et soulève le sol. La couche Mycélium mesure son épaisseur équivalente."],
   ward: ["Rempart de houle", "La houle arrache le fond au large. Devant l’enceinte, elle ralentit et dépose une levée en croissant."],
   vent: ["Bouche éruptive", "La bouche migre le long d’une fissure. Les coulées suivent les pentes et se figent. À la pulsation suivante, leurs levées dévient la lave."],
   talus: ["Éboulis", "Les grains quittent les pentes qui dépassent leur angle de repos. La cohésion du substrat freine leur départ."],
@@ -12,8 +17,20 @@ const operations = {
 const el = id => document.getElementById(id);
 const label = kind => operations[kind][0];
 const number = n => Math.round(n).toLocaleString("fr-FR");
-const localOnly = kind => kind === "flood" || kind === "vent" || kind === "resonance" || kind === "ward" || kind === "fault" || kind === "karst";
-const directed = kind => kind === "vent" || kind === "wind" || kind === "ward" || kind === "fault" || kind === "karst";
+const localOnly = kind => !["talus", "runoff", "wind"].includes(kind);
+const directed = kind => !["flood", "resonance", "talus", "runoff"].includes(kind);
+
+function budgetSummary(budget) {
+  if (budget.kind === "transform") return number(budget.shifted_column_steps ?? 0) + " déplacements d’une colonne d’une maille";
+  if (["rift", "convergence", "fault"].includes(budget.kind)) {
+    return number(budget.uplift_m3) + " m³ soulevés · " + number(budget.subsidence_m3) + " m³ affaissés";
+  }
+  const [field, unit] = {
+    flood: ["water_added_m3", "d’eau reçus"], karst: ["dissolved_m3", "dissous"],
+    roots: ["growth_m3", "de racines"], mycelium: ["growth_m3", "de mycélium"], vent: ["added_m3", "apportés"]
+  }[budget.kind] || ["moved_m3", "déplacés"];
+  return number(budget[field] ?? 0) + " m³ " + unit;
+}
 
 export function sculptEditor({commit, preview, probe, redraw, status, download}) {
   let passes = [], budgets = [], selected = 0, placing = false, drafting = false;
@@ -179,8 +196,7 @@ export function sculptEditor({commit, preview, probe, redraw, status, download})
       clock(el("timeline").value);
       const b = budgets.at(-1);
       const stage = passes[budgets.length - 1]?.caption || (b && label(b.kind));
-      const metric = b?.kind === "flood" ? "d’eau reçus" : b?.kind === "karst" ? "dissous" : b?.kind === "fault" ? "soulevés" : b?.kind === "vent" ? "apportés" : "déplacés";
-      el("budget").textContent = b ? stage+" · "+number(b.water_added_m3 ?? b.dissolved_m3 ?? b.uplift_m3 ?? (b.kind==="vent"?b.added_m3:b.moved_m3))+" m³ "+metric : "Substrat initial";
+      el("budget").textContent = b ? stage+" · "+budgetSummary(b) : "Substrat initial";
       el("budget").title = b ? b.cells+" cellules actives"+(b.balance_m3 != null ? " · Écart du bilan "+(b.water_balance_m3 ?? b.balance_m3).toFixed(2)+" m³" : "") : "";
     },
     marker() {

@@ -15,6 +15,8 @@ var sediment := PackedFloat32Array()
 var lava := PackedFloat32Array()
 var has_lava := false
 var ash := PackedFloat32Array()
+var roots := PackedFloat32Array() # Embedded thickness in metres; empty until growth.
+var mycelium := PackedFloat32Array()
 var last_change := PackedFloat32Array()
 var budgets: Array[Dictionary] = []
 var surface := PackedFloat32Array()
@@ -48,6 +50,8 @@ func replay(passes: Array[SculptPass], seed_value: int, tick_budget := -1) -> vo
 	displacement = Native.field(result, "displacement")
 	sediment = Native.field(result, "sediment")
 	ash = Native.field(result, "ash")
+	roots = Native.field(result, "roots") if result.has("roots") else PackedFloat32Array()
+	mycelium = Native.field(result, "mycelium") if result.has("mycelium") else PackedFloat32Array()
 	lava = Native.field(result, "lava")
 	last_change = Native.field(result, "last_change")
 	budgets.assign(result.budgets)
@@ -81,6 +85,7 @@ func encoded_lava_sections() -> String:
 	return "" if sections.is_empty() else Marshalls.raw_to_base64(sections.to_byte_array())
 
 func sample_field(field: PackedFloat32Array, p: Vector2) -> float:
+	if field.is_empty(): return 0
 	var grid := (p-origin)/pitch
 	var x := floori(grid.x)
 	var y := floori(grid.y)

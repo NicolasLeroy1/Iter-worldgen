@@ -1,7 +1,7 @@
 class_name SculptPass
 extends RefCounted
 ## One replayable operation. Coordinates and radii are world metres; north is -Z.
-const KINDS := ["talus", "runoff", "wind", "vent", "resonance", "ward", "fault"]
+const KINDS := ["talus", "runoff", "wind", "vent", "resonance", "ward", "fault", "convergence", "rift", "transform", "roots", "mycelium"]
 const MAX_PASSES := 20
 const MAX_CYCLES := 128
 var kind: String
@@ -45,7 +45,7 @@ static func valid_list(records: Variant) -> bool:
 		if not MapWeatherEvent.in_range(r.get("x"),-4096,4096) or not MapWeatherEvent.in_range(r.get("z"),-4096,4096): return false
 		if not MapWeatherEvent.in_range(r.get("radius"),0,1600): return false
 		if r.radius != 0 and r.radius < 40: return false
-		if r.radius == 0 and r.kind in ["vent", "resonance", "ward", "fault"]: return false
+		if r.radius == 0 and r.kind not in ["talus", "runoff", "wind"]: return false
 		cycles_used += int(r.cycles)
 	return cycles_used <= MAX_CYCLES
 

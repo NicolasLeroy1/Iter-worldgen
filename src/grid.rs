@@ -1,7 +1,8 @@
-use crate::recipe::{hash, noise, smooth, Recipe, HARDNESS, MATERIALS};
+use crate::recipe::{hash, noise, smooth, Recipe, Weather, HARDNESS, MATERIALS};
 use std::f32::consts::PI;
 
 /// Cell-centred columns in metres. Stratigraphy and dissolved intervals travel with the bed.
+#[derive(Clone)]
 pub struct Grid {
     pub width: usize,
     pub height: usize,
@@ -17,6 +18,9 @@ pub struct Grid {
     pub initial_ash: Vec<f32>,
     pub rain: Vec<f32>,
     pub water: Vec<f32>,
+    /// Equivalent embedded organic thickness in metres, carried by the ground column.
+    pub roots: Vec<f32>,
+    pub mycelium: Vec<f32>,
     pub change: Vec<f32>,
     pub original: Vec<f32>,
     pub rock: Vec<u8>,
@@ -44,6 +48,8 @@ impl Grid {
             initial_ash: vec![0.; n],
             rain: vec![0.; n],
             water: vec![0.; n],
+            roots: vec![0.; n],
+            mycelium: vec![0.; n],
             change: vec![0.; n],
             original: vec![],
             rock: vec![0; n],
@@ -55,6 +61,12 @@ impl Grid {
         }
     }
     pub fn new(r: &Recipe) -> Self {
+        let mut grid = Self::substrate(r);
+        grid.initialize_weather(&r.events);
+        grid
+    }
+
+    pub(crate) fn substrate(r: &Recipe) -> Self {
         let (w, h, p) = r.domain();
         let n = w * h;
         let mut g = Self::empty(w, h, p);
@@ -115,44 +127,78 @@ impl Grid {
             });
             g.weathering[i] = mat.map_or(1., |m| m.weathering);
         }
-        for e in &r.events {
-            let angle = (e.bearing as f32).to_radians();
-            let radius = e.radius as f32;
-            if e.kind == "ash" {
-                let volume =
-                    std::f64::consts::PI * f64::from(radius).powi(2) * f64::from(e.strength) * 0.65;
-                for (fraction, reach) in [(0.38, 0.55), (0.62, 2.4)] {
-                    let plume = crate::environment::Plume {
-                        source: [e.x as f32, e.z as f32],
-                        direction: [angle.sin(), -angle.cos()],
-                        volume: volume * fraction,
-                        length: radius * reach,
-                    };
-                    g.ash_exported +=
-                        crate::environment::deposit(&mut g.ash, w, g.origin, p, &plume);
-                }
-                g.ash_emitted += volume;
+        g
+    }
+
+    pub(crate) fn add_rain(&mut self, event: &Weather, influence: Option<&[u8]>) -> f64 {
+        let angle = (event.bearing as f32).to_radians();
+        let radius = event.radius as f32;
+        let mut change = 0.;
+        for i in 0..self.bed.len() {
+            if !self.active[i] {
                 continue;
             }
-            for i in 0..n {
-                let (x, z) = g.pos(i);
-                let (dx, dz) = ((x - e.x as f32) / radius, (z - e.z as f32) / radius);
-                let along = dx * angle.sin() - dz * angle.cos();
-                let across = dx * angle.cos() + dz * angle.sin();
-                let spread = 0.46 + 0.16 * along.max(0.);
-                g.rain[i] += e.strength as f32
-                    * 0.28
-                    * smooth(-1., 0., along)
-                    * (1. - smooth(4., 6., along))
-                    * (-along.max(0.) - 0.5 * (across / spread).powi(2)).exp()
-                    * 0.46
-                    / spread;
+            let (x, z) = self.pos(i);
+            let (dx, dz) = ((x - event.x as f32) / radius, (z - event.z as f32) / radius);
+            let along = dx * angle.sin() - dz * angle.cos();
+            let across = dx * angle.cos() + dz * angle.sin();
+            let spread = 0.46 + 0.16 * along.max(0.);
+            let rain = event.strength as f32
+                * 0.28
+                * smooth(-1., 0., along)
+                * (1. - smooth(4., 6., along))
+                * (-along.max(0.) - 0.5 * (across / spread).powi(2)).exp()
+                * 0.46
+                / spread;
+            let previous = self.rain[i];
+            self.rain[i] += rain * influence.map_or(1., |mask| f32::from(mask[i]) / 255.);
+            change += f64::from(self.rain[i]) - f64::from(previous);
+        }
+        change
+    }
+
+    pub(crate) fn ashfall(
+        event: &Weather,
+        width: usize,
+        origin: [f32; 2],
+        pitch: f32,
+        field: &mut [f32],
+        exported: &mut f64,
+    ) -> f64 {
+        let angle = (event.bearing as f32).to_radians();
+        let radius = event.radius as f32;
+        let volume =
+            std::f64::consts::PI * f64::from(radius).powi(2) * f64::from(event.strength) * 0.65;
+        for (fraction, reach) in [(0.38, 0.55), (0.62, 2.4)] {
+            let plume = crate::environment::Plume {
+                source: [event.x as f32, event.z as f32],
+                direction: [angle.sin(), -angle.cos()],
+                volume: volume * fraction,
+                length: radius * reach,
+            };
+            *exported += crate::environment::deposit(field, width, origin, pitch, &plume);
+        }
+        volume
+    }
+
+    pub(crate) fn initialize_weather(&mut self, events: &[Weather]) {
+        for event in events {
+            if event.kind == "ash" {
+                self.ash_emitted += Self::ashfall(
+                    event,
+                    self.width,
+                    self.origin,
+                    self.pitch,
+                    &mut self.ash,
+                    &mut self.ash_exported,
+                );
+            } else {
+                self.add_rain(event, None);
             }
         }
-        g.initial_ash.clone_from(&g.ash);
-        g.sediment.clone_from(&g.ash);
-        g.original = g.heights();
-        g
+        self.initial_ash.clone_from(&self.ash);
+        self.sediment.clone_from(&self.ash);
+        self.original = self.heights();
     }
     pub fn seal_rim(&mut self) {
         for x in 0..self.width {
@@ -163,6 +209,11 @@ impl Grid {
             row[0] = false;
             row[self.width - 1] = false;
         }
+    }
+    pub(crate) fn inside_rim(&self, i: usize) -> bool {
+        let x = i % self.width;
+        let z = i / self.width;
+        x > 0 && x + 1 < self.width && z > 0 && z + 1 < self.height
     }
     pub fn pos(&self, i: usize) -> (f32, f32) {
         (

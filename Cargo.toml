@@ -1,6 +1,6 @@
 [package]
 name = "iter-worldgen"
-version = "0.2.0"
+version = "0.4.0"
 edition = "2021"
 description = "Iterative material transport, terrain sculpting and landscape surveys"
 
