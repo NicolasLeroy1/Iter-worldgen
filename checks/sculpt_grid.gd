@@ -25,6 +25,16 @@ func _initialize() -> void:
 	assert(coast.sample_field(coast.last_change, Vector2(0, -40)) == 0)
 	assert(coast.sample_field(coast.last_change, Vector2(0, 60)) == 0)
 
+	var fault := SculptPass.make("fault", 12, 3.0, Vector2.ZERO, 85, 0)
+	var blocks := patch()
+	blocks.replay([fault], 41)
+	var slip := blocks.budgets[0]
+	assert(slip.uplift_m3 > 0 and slip.subsidence_m3 > 0 and absf(slip.balance_m3) < 0.01)
+	assert(blocks.sample_field(blocks.last_change, Vector2(30, 0)) > 0)
+	assert(blocks.sample_field(blocks.last_change, Vector2(-30, 0)) < 0)
+	assert(blocks.ash[220] == 3.0 and blocks.sediment[220] == 3.0)
+	assert(not SculptPass.valid_list([SculptPass.make("fault").data()]))
+
 	var vent := SculptPass.make("vent", 8, 4.0, Vector2.ZERO, 75, 20)
 	var passes: Array[SculptPass] = [vent, SculptPass.make("resonance", 3, 2.0, Vector2.ZERO, 70),
 		SculptPass.make("runoff", 2), SculptPass.make("wind", 2), SculptPass.make("talus", 2)]

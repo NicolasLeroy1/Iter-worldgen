@@ -8,8 +8,9 @@ var origin: Vector2
 var width: int
 var rows: int
 var pitch: float
-var bed := PackedVector3Array() # initial elevation, cohesion, available weathering
+var bed := PackedVector3Array() # displaced bed elevation, cohesion, available weathering
 var active := PackedByteArray()
+var displacement := PackedFloat32Array() # Allocated for tectonic operations.
 var erosion := PackedFloat32Array()
 var sediment := PackedFloat32Array()
 var lava := PackedFloat32Array()
@@ -34,6 +35,7 @@ func configure(start: Vector2, dimensions: Vector2i, spacing: float, substrate: 
 	rows = dimensions.y
 	pitch = spacing
 	bed = substrate
+	displacement.clear()
 	# Leave a one-cell guard around the domain for neighbourhood reads.
 	active = mask.duplicate()
 	for x in width:
@@ -112,6 +114,8 @@ func apply(op: SculptPass, seed_value: int, ticks: int) -> void:
 	for i in affected: last_change[i] = surface[i]
 	var added := 0.0
 	var transferred := 0.0
+	var uplift := 0.0
+	var subsidence := 0.0
 	for tick in ticks:
 		if cells.is_empty(): break
 		for i in affected:
@@ -124,6 +128,10 @@ func apply(op: SculptPass, seed_value: int, ticks: int) -> void:
 			"vent":
 				added += extrude(weights, op, tick, seed_value)
 				settle_melt(cells, weights)
+			"fault":
+				var slip := displace_fault(cells, weights, op, tick)
+				uplift += slip.x
+				subsidence += slip.y
 			"ward": accrete_at_ward(cells, weights, op)
 			"wind", "resonance": sweep(cells,weights,op,tick)
 		transferred += cycle_transfer
@@ -140,8 +148,36 @@ func apply(op: SculptPass, seed_value: int, ticks: int) -> void:
 		last_change[i] = surface[i] - last_change[i]
 		net += last_change[i]
 	var area := pitch * pitch
-	budgets.append({"kind":op.kind,"cycles":ticks,"cells":cells.size(),"added_m3":added*area,
-		"moved_m3":transferred*area,"balance_m3":(net-added)*area})
+	var budget := {"kind":op.kind,"cycles":ticks,"cells":cells.size(),"added_m3":added*area,
+		"moved_m3":transferred*area,"balance_m3":(net-added-uplift+subsidence)*area}
+	if op.kind == "fault":
+		budget.uplift_m3 = uplift * area
+		budget.subsidence_m3 = subsidence * area
+	budgets.append(budget)
+
+## A rupture advances along strike. Opposite blocks move vertically as the front
+## passes. Bed, cooled lava and mobile cover move together, preserving their thickness.
+func displace_fault(cells: PackedInt32Array, weights: PackedFloat32Array, op: SculptPass, tick: int) -> Vector2:
+	var front := -1.0 + 2.0 * (tick + 0.5) / op.cycles
+	var normal := Vector2(-op.direction.y, op.direction.x)
+	var uplift := 0.0
+	var subsidence := 0.0
+	if displacement.is_empty():
+		displacement.resize(bed.size())
+		bed = bed.duplicate()
+	for i in cells:
+		var offset := (position(i) - op.centre) / op.radius
+		var along := offset.dot(op.direction)
+		var across := offset.dot(normal) - 0.10 * sin(4.0 * along)
+		var pulse := exp(-7.0 * pow(along - front, 2))
+		var slip := op.strength * weights[i] * pulse * tanh(across * 18.0) * exp(-4.0 * across * across)
+		var block := bed[i]
+		displacement[i] += slip
+		block.x += slip
+		bed[i] = block
+		uplift += maxf(slip, 0)
+		subsidence += maxf(-slip, 0)
+	return Vector2(uplift, subsidence)
 
 ## Entrained loose grains carry their ash fraction. Any deficit weathers parent rock.
 func carry(i: int, target: int, demand: float, weathered: float) -> void:
@@ -182,6 +218,10 @@ func lava_sections() -> PackedFloat32Array:
 			var roof := surface[i] - sediment[i]
 			sections.append_array(PackedFloat32Array([i, surface[i], roof - lava[i], roof, TerrainMaterial.Soil.BASALT]))
 	return sections
+
+func encoded_lava_sections() -> String:
+	var sections := lava_sections()
+	return "" if sections.is_empty() else Marshalls.raw_to_base64(sections.to_byte_array())
 
 func relax(cells: PackedInt32Array, weights: PackedFloat32Array, op: SculptPass) -> void:
 	for i in cells:

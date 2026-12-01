@@ -33,7 +33,7 @@ func flush_ash(scour: Callable) -> void:
 		surface[i]-=removed
 		flushed_ash_m3+=removed*STEP*STEP
 
-## X is removed bedrock, Y is the deposit still resting here, in metres.
+## X is net bed lowering (erosion minus tectonic displacement), Y is the deposit still resting here, in metres.
 func sample(p: Vector2) -> Vector2:
 	var grid := (p-origin)/STEP
 	var x := floori(grid.x)
@@ -44,7 +44,9 @@ func sample(p: Vector2) -> Vector2:
 	var v := grid.y-y
 	var a := Vector2(erosion[i],sediment[i]+lava[i]).lerp(Vector2(erosion[i+1],sediment[i+1]+lava[i+1]),u)
 	var b := Vector2(erosion[i+width],sediment[i+width]+lava[i+width]).lerp(Vector2(erosion[i+width+1],sediment[i+width+1]+lava[i+width+1]),u)
-	return a.lerp(b,v)
+	var mass := a.lerp(b,v)
+	if not displacement.is_empty(): mass.x -= sample_field(displacement, p)
+	return mass
 
 func ash_at(p: Vector2) -> float:
 	return sample_field(ash,p)

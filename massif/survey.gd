@@ -44,7 +44,7 @@ static func sample(recipe: Dictionary, tick_budget: int) -> Dictionary:
 	for i in count: cut[i] -= grid.surface[i]
 	return {"model":"massif", "recipe":recipe, "width":mountain.SIDE, "height":mountain.SIDE,
 		"origin":[-mountain.EXTENT-mountain.CELL/2,-mountain.EXTENT-mountain.CELL/2], "pitch":mountain.CELL,
-		"regions":[], "places":[], "sections":Marshalls.raw_to_base64(grid.lava_sections().to_byte_array()), "ash_emitted":ash.emitted, "ash_exported":ash.exported,
+		"regions":[], "places":[], "sections":grid.encoded_lava_sections(), "ash_emitted":ash.emitted, "ash_exported":ash.exported,
 		"elevation":Marshalls.raw_to_base64(grid.surface.to_byte_array()), "cover":Marshalls.raw_to_base64(cover),
 		"rain":Marshalls.raw_to_base64(mountain.local_rain.to_byte_array()), "ash":Marshalls.raw_to_base64(ash_depth.to_byte_array()),
 		"erosion":Marshalls.raw_to_base64(cut.to_byte_array()), "eroded_volume":mountain.eroded_volume,"budgets":grid.budgets,
