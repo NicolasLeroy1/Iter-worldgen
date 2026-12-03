@@ -1,5 +1,6 @@
 import base64
 import gzip
+import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,11 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
+import numpy as np
+import OpenEXR
+
 from studio.art import capture, compose
+from studio.dcc import import_mask
 from studio.engine import Host, PACKAGE
 from studio.jobs import ProjectJobs
 from studio.project import FORMAT, pack_project
@@ -25,9 +30,9 @@ class PipelineCLI(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
 
-    def pipeline(self, source, out, *, check=True):
+    def pipeline(self, source, out, *options, check=True):
         return subprocess.run(
-            [sys.executable, PACKAGE / "lab.py", "pipeline", source, "--out", out],
+            [sys.executable, PACKAGE / "lab.py", "pipeline", source, "--out", out, *options],
             env=dict(os.environ, ITER_WORLDGEN_BIN=str(self.host.binary)),
             capture_output=True, check=check, timeout=60,
         )
@@ -86,3 +91,36 @@ class PipelineCLI(unittest.TestCase):
         survey = json.loads(target.read_bytes())
         self.assertEqual(survey["cycle"], sum(operation["cycles"] for operation in recipe["passes"]))
         self.assertGreater(survey["cycle"], 0)
+
+    def test_masked_project_exports_registered_rasters_at_selected_cycle(self):
+        source = self.directory / "painted.iwg"
+        n = 17
+        influence = np.arange(n * n, dtype=np.uint8).reshape(n, n)
+        protection = influence.copy()
+        protection[:, ::2] = 0
+        masks = {key: base64.b64encode(values.tobytes()).decode("ascii")
+                 for key, values in (("protection", protection), ("influence", influence))}
+        recipe = {"model": "workbench", "revision": 1, "variation": 5, "width": n, "height": n, "pitch": 4,
+                  "passes": [{"kind": "flood", "cycles": 4, "strength": 1, "radius": 40,
+                              "x": 10024, "z": 2040, "bearing": 0}]}
+        project = {"format": FORMAT, "revision": 1, "recipe": recipe, "masks": masks,
+                   "substrate": {"origin": [10003.25, 2007.5],
+                                 "elevation": base64.b64encode(bytes(n * n * 4)).decode("ascii")}}
+        source.write_bytes(pack_project(project))
+        target = self.directory / "frame.zip"
+        self.pipeline(source, target, "--cycles", "3", "--start", "1", "--geometry", "none")
+        with ZipFile(target) as package:
+            manifest = json.loads(package.read("manifest.json"))
+            self.assertEqual((manifest["comparison_start"], manifest["cycle"]), (1, 3))
+            self.assertEqual(manifest["size_xz_m"], [68, 68])
+            self.assertEqual(manifest["center_xz_m"], [10037.25, 2041.5])
+            self.assertFalse(any(name.endswith(".glb") for name in package.namelist()))
+            units = {layer["file"]: layer["units"] for layer in manifest["layers"]}
+            self.assertEqual(units["rain-supply.exr"], "relative")
+            self.assertEqual(units["ashfall.exr"], "m")
+            self.assertEqual(units["mobile-ash.exr"], "m")
+            for key, expected in (("protection", protection), ("influence", influence)):
+                data = package.read(f"masks/{key}.exr")
+                with OpenEXR.File(io.BytesIO(data), num_threads=1) as image:
+                    np.testing.assert_array_equal(image.channels()["Y"].pixels, expected.astype(np.float32)/255)
+                self.assertEqual(import_mask(data, key + ".exr", n, n), masks[key])

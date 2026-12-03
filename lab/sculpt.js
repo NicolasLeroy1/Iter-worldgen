@@ -7,6 +7,20 @@ export const operations = {
   transform: ["Faille transformante", "Les deux flancs coulissent parallèlement à la faille. Le flanc droit avance suivant l’azimut. Le décalage devient visible par pas d’une maille."],
   roots: ["Racines géantes", "Depuis le point planté, de grosses racines se ramifient dans le sous-sol et soulèvent la terre au-dessus de leur trajet. La couche Racines mesure leur épaisseur équivalente."],
   mycelium: ["Mycélium géant", "Un réseau de filaments progresse depuis le foyer, s’épaissit et soulève le sol. La couche Mycélium mesure son épaisseur équivalente."],
+  giant_tree: ["Arbre géant", "Plantez sur une terre émergée. Le tronc prend de la hauteur, les branches portent une couronne plus large et les racines soulèvent légèrement le sol."],
+  giant_mushroom: ["Champignons géants", "Un premier pied se dresse en terrain humide. Son chapeau s’élargit, puis d’autres champignons apparaissent autour du foyer."],
+  forest: ["Forêt", "Un peuplement gagne du terrain depuis le point planté. Les semis s’établissent à des distances et à des dates différentes selon la variation et l’humidité."],
+  herbs: ["Herbacées", "Un tapis herbacé se développe par plaques sur la terre émergée. La couche Herbacées indique la part du sol couverte."],
+  beach: ["Plage de sable", "Placez le pinceau sur le rivage du niveau zéro. Chaque cycle apporte du sable mobile sur l’estran. L’azimut indique le côté exposé à la mer."],
+  dune: ["Migration des dunes", "Orientez le vent sur une réserve de sable déposée par Plage de sable. Suivez le recul de la face exposée et le dépôt sous le vent."],
+  succession: ["Succession forestière", "Placez le foyer au bord d’une forêt existante. Laissez plusieurs cycles aux semis pour gagner la clairière depuis les arbres porte-graines."],
+  crystal: ["Croissance cristalline", "Orientez la fracture dans la roche. Une galerie ou un front déjà ouvert permet d’observer les cristaux au contact de l’air."],
+  building: ["Chantier de bâtiment", "Sur un versant, le chantier déblaie l’amont et remblaie l’aval pour asseoir le bâtiment. Le moulin et la pêcherie cherchent une rive. Le refuge s’installe sur le plancher d’une chambre sèche accessible."],
+  town: ["Croissance d’un bourg", "Placez un foyer sur un terrain sec. Chaque chantier aménage son assise au fil des cycles. Sur un versant, les maisons s’étagent le long des rues. Un second foyer sur l’autre rive peut susciter une traversée."],
+  port: ["Port et débarcadère", "Placez le foyer près d’une rive, avec assez de rayon pour inclure la terre et l’eau. Les cycles font avancer le chantier du débarcadère et des bâtiments du port."],
+  road: ["Route d’accès", "Marquez la destination à portée d’un centre existant. La route cherche une pente douce, puis les équipes déblaient l’amont et remblaient l’aval pour asseoir la chaussée. Suivez le terrassement en coupe."],
+  farm: ["Exploitation agricole", "Placez la ferme à flanc de coteau et choisissez les champs ou le vignoble. En avançant les cycles, observez les cultures suivre les courbes de niveau et les replats se former dans la vue Relief 3D."],
+  ruin: ["Mise en ruine", "Couvrez un quartier déjà bâti. Le rayon limite la zone touchée et les cycles endommagent les constructions existantes."],
   ward: ["Rempart de houle", "La houle arrache le fond au large. Devant l’enceinte, elle ralentit et dépose une levée en croissant."],
   vent: ["Bouche éruptive", "La bouche migre le long d’une fissure. Les coulées suivent les pentes et se figent. À la pulsation suivante, leurs levées dévient la lave."],
   talus: ["Éboulis", "Les grains quittent les pentes qui dépassent leur angle de repos. La cohésion du substrat freine leur départ."],
@@ -14,203 +28,27 @@ export const operations = {
   wind: ["Déflation éolienne", "Le vent prélève les grains exposés et les pousse vers l’aval. Les obstacles ralentissent leur transport."],
   resonance: ["Onde de résonance", "Un anneau part du centre et avance à chaque cycle. La matière arrachée se rassemble sur son bord extérieur."]
 };
-const el = id => document.getElementById(id);
-const label = kind => operations[kind][0];
 const number = n => Math.round(n).toLocaleString("fr-FR");
-const localOnly = kind => !["talus", "runoff", "wind"].includes(kind);
-const directed = kind => !["flood", "resonance", "talus", "runoff"].includes(kind);
+export const directed = kind => !["flood", "resonance", "talus", "runoff", "road", "ruin", "succession"].includes(kind);
 
-function budgetSummary(budget) {
-  if (budget.kind === "transform") return number(budget.shifted_column_steps ?? 0) + " déplacements d’une colonne d’une maille";
-  if (["rift", "convergence", "fault"].includes(budget.kind)) {
-    return number(budget.uplift_m3) + " m³ soulevés · " + number(budget.subsidence_m3) + " m³ affaissés";
-  }
-  const [field, unit] = {
-    flood: ["water_added_m3", "d’eau reçus"], karst: ["dissolved_m3", "dissous"],
-    roots: ["growth_m3", "de racines"], mycelium: ["growth_m3", "de mycélium"], vent: ["added_m3", "apportés"]
-  }[budget.kind] || ["moved_m3", "déplacés"];
-  return number(budget[field] ?? 0) + " m³ " + unit;
-}
-
-export function sculptEditor({commit, preview, probe, redraw, status, download}) {
-  let passes = [], budgets = [], selected = 0, placing = false, drafting = false;
-  let undo = [], redo = [];
-  for (const [kind, [name]] of Object.entries(operations)) el("op-kind").add(new Option(name,kind));
-
-  function placeMode(value) {
-    placing = value;
-    el("op-place").setAttribute("aria-pressed", String(value));
-    el("op-place").textContent = value ? "Cliquez sur le terrain…" : "⌖ Placer sur la carte";
-  }
-  function scope() {
-    const kind = el("op-kind").value;
-    if (localOnly(kind)) el("op-scope").value = "local";
-    el("op-scope").disabled = localOnly(kind);
-    const local = el("op-scope").value === "local";
-    el("local-scope").hidden = el("radius-label").hidden = !local;
-    for (const id of ["op-x", "op-z", "op-radius"]) el(id).disabled = !local;
-    el("heading-label").hidden = !directed(kind);
-    el("op-heading").disabled = !directed(kind);
-    el("op-help").textContent = operations[kind][1];
-    if (!local) placeMode(false);
-    redraw();
-  }
-  function form(op) {
-    el("op-kind").value = op.kind;
-    el("op-caption").value = op.caption || "";
-    el("op-cycles").value = op.cycles;
-    el("op-power").value = op.strength;
-    el("op-scope").value = op.radius ? "local" : "all";
-    el("op-radius").value = op.radius || 240;
-    el("op-x").value = op.x;
-    el("op-z").value = op.z;
-    el("op-heading").value = op.bearing;
-    scope();
-  }
-  function list() {
-    el("pass-list").replaceChildren();
-    passes.forEach((op,i) => {
-      const row = document.createElement("li"), button = document.createElement("button");
-      const length = document.createElement("small");
-      button.type = "button";
-      button.textContent = op.caption || label(op.kind);
-      button.title = [op.chapter, label(op.kind)].filter(Boolean).join(" · ");
-      if (op.chapter && op.chapter !== passes[i-1]?.chapter) {
-        const heading = document.createElement("strong");
-        heading.className = "chapter-name";
-        heading.textContent = op.chapter;
-        row.append(heading);
-      }
-      length.textContent = op.cycles + (op.cycles === 1 ? " cycle" : " cycles");
-      button.setAttribute("aria-pressed",String(i === selected && !drafting));
-      button.onclick = () => select(i);
-      button.append(length);
-      row.append(button);
-      el("pass-list").append(row);
-    });
-    el("earlier").disabled = drafting || selected <= 0;
-    el("later").disabled = drafting || selected >= passes.length-1;
-    el("delete-pass").disabled = drafting || !passes.length;
-    el("until-pass").disabled = drafting;
-    el("undo-pass").disabled = !undo.length;
-    el("redo-pass").disabled = !redo.length;
-    el("append-pass").disabled = passes.length >= 20;
-    el("clear-passes").disabled = !passes.length;
-    el("apply-pass").textContent = drafting ? "Insérer l’opération" : "Appliquer les réglages";
-  }
-  function select(index) {
-    placeMode(false);
-    drafting = index < 0 || !passes.length;
-    selected = drafting ? -1 : Math.min(index,passes.length-1);
-    const [x,z] = probe().map(Math.round);
-    form(drafting ? {kind:"vent",cycles:12,strength:4,x,z,radius:240,bearing:45} : passes[selected]);
-    list();
-  }
-  async function edit(next,index) {
-    if (next.length>20 || next.reduce((n,op)=>n+Number(op?.cycles),0)>128) {
-      status("Une recette accepte 20 opérations et 128 cycles au total.");
-      return;
-    }
-    const previous = passes;
-    if (await commit(next)) {
-      undo.push(previous);
-      if (undo.length>24) undo.shift();
-      redo = [];
-      select(index);
-    }
-  }
-  async function travel(from,to) {
-    const previous = passes, next = from.at(-1);
-    if (next && await commit(next)) {
-      from.pop();
-      to.push(previous);
-      select(0);
-    }
-  }
-  function move(direction) {
-    const next = [...passes], j = selected+direction;
-    [next[selected],next[j]] = [next[j],next[selected]];
-    edit(next,j);
-  }
-  el("append-pass").onclick = () => select(-1);
-  el("earlier").onclick = () => move(-1);
-  el("later").onclick = () => move(1);
-  el("until-pass").onclick = () => preview(passes.slice(0,selected+1).reduce((sum,op)=>sum+op.cycles,0));
-  el("delete-pass").onclick = () => edit(passes.filter((_,i)=>i!==selected),Math.max(0,selected-1));
-  el("undo-pass").onclick = () => travel(undo,redo);
-  el("redo-pass").onclick = () => travel(redo,undo);
-  el("clear-passes").onclick = () => edit([], -1);
-  el("export-passes").onclick = () => {
-    const preset = {format:"terrain-passes", revision:1, passes};
-    download(new Blob([JSON.stringify(preset, null, 2)+"\n"], {type:"application/json"}), "terrain-passes.json");
+export function processFigures(budget) {
+  const counts = {
+    centres_founded: "Centres fondés", structures_started: "Chantiers ouverts",
+    structures_completed: "Ouvrages achevés", structures_damaged: "Ouvrages endommagés",
+    routes_started: "Liaisons tracées", mineral_cells: "Cellules minéralisées",
   };
-  el("import-passes").onclick = () => el("pass-file").click();
-  el("pass-file").onchange = async e => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      if (file.size > 32768) throw Error("Fichier de suite trop volumineux.");
-      const preset = JSON.parse(await file.text());
-      if (preset?.format !== "terrain-passes" || preset.revision !== 1 || !Array.isArray(preset.passes)) {
-        throw Error("Une suite d’opérations au format terrain-passes est attendue.");
-      }
-      await edit(preset.passes, 0);
-    } catch (error) {
-      status(error.message);
-    } finally {
-      e.target.value = "";
-    }
-  };
-  el("op-kind").onchange = el("op-scope").onchange = scope;
-  el("op-place").onclick = () => placeMode(!placing);
-  el("pass-form").oninput = redraw;
-  el("pass-form").onsubmit = e => {
-    e.preventDefault();
-    const local = el("op-scope").value === "local";
-    const op = {kind:el("op-kind").value,cycles:el("op-cycles").valueAsNumber,strength:el("op-power").valueAsNumber,
-      x:local ? el("op-x").valueAsNumber : 0, z:local ? el("op-z").valueAsNumber : 0,
-      bearing:directed(el("op-kind").value) ? el("op-heading").valueAsNumber : 0,
-      radius:local ? el("op-radius").valueAsNumber : 0};
-    if (!drafting && passes[selected]?.chapter) op.chapter = passes[selected].chapter;
-    if (el("op-caption").value.trim()) op.caption = el("op-caption").value.trim();
-    const next = [...passes], index = drafting ? passes.length : selected;
-    next[index] = op;
-    edit(next,index);
-  };
-  function clock(tick) {
-    el("tick-count").textContent = tick+" / "+el("timeline").max;
+  const figures = Object.entries(counts).filter(([field]) => budget[field] != null && budget[field] > 0)
+    .map(([field, label]) => label + " " + number(budget[field]));
+  if (budget.structures_started != null && budget.moved_m3 > 0) {
+    figures.push("Volume terrassé " + budget.moved_m3.toLocaleString("fr-FR", {maximumSignificantDigits: 3}) + " m³");
   }
-  el("timeline").oninput = () => clock(el("timeline").value);
-  el("timeline").onchange = () => preview(Number(el("timeline").value));
-  return {
-    append(steps) { return edit([...passes,...steps],passes.length); },
-    sync(recipe, measured, tick, reset, allowed) {
-      for (const option of el("op-kind").options) option.hidden = option.disabled = Boolean(allowed && !allowed.includes(option.value));
-      if (reset) {undo = []; redo = []; selected = 0;}
-      passes = recipe.passes || [];
-      budgets = measured.budgets;
-      select(Math.max(0,selected));
-      const total = passes.reduce((n,op)=>n+op.cycles,0);
-      el("timeline").max = total;
-      el("timeline").value = tick < 0 ? total : Math.min(tick,total);
-      clock(el("timeline").value);
-      const b = budgets.at(-1);
-      const stage = passes[budgets.length - 1]?.caption || (b && label(b.kind));
-      el("budget").textContent = b ? stage+" · "+budgetSummary(b) : "Substrat initial";
-      el("budget").title = b ? b.cells+" cellules actives"+(b.balance_m3 != null ? " · Écart du bilan "+(b.water_balance_m3 ?? b.balance_m3).toFixed(2)+" m³" : "") : "";
-    },
-    marker() {
-      if(el("sculpt-page").hidden || el("op-scope").value!=="local")return null;
-      const r=el("op-radius").valueAsNumber,x=el("op-x").valueAsNumber,z=el("op-z").valueAsNumber;
-      return [r,x,z].every(Number.isFinite) && r>0 ? {kind:"sculpt",radius:r,x,z,
-        bearing:Number(el("op-heading").value)||0,directed:directed(el("op-kind").value)} : null;
-    },
-    place(p) {
-      if (!placing || el("sculpt-page").hidden) return false;
-      const [x,z] = p.map(Math.round);
-      if (Math.max(Math.abs(x),Math.abs(z))>Number(el("op-x").max)) {status("Centre hors du domaine de la recette."); return true;}
-      el("op-x").value=x; el("op-z").value=z;
-      placeMode(false);redraw();return true;
-    }
-  };
+  if (budget.kind === "dune" && budget.moved_m3 > 0 && budget.transport_m3_m > 0) {
+    figures.push("Distance moyenne du transport " +
+      (budget.transport_m3_m / budget.moved_m3).toLocaleString("fr-FR", {maximumFractionDigits: 1}) + " m");
+  }
+  if (!figures.length && !budget.muted && Object.keys(counts).some(field => budget[field] === 0)) {
+    if (budget.kind === "road") return ["Aucun nouveau tracé ni terrassement sur cette période"];
+    return [budget.kind === "crystal" ? "Aucune nouvelle cellule minéralisée" : "Aucun ouvrage commencé, achevé ou endommagé"];
+  }
+  return figures;
 }

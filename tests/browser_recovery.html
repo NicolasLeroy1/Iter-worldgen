@@ -1,0 +1,215 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Project recovery regression</title>
+<iframe title="Studio"></iframe>
+<script type="module">
+const frame = document.querySelector("iframe");
+const form = () => frame.contentDocument?.getElementById("project-terrain-form");
+async function waitFor(test) {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    if (test()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const doc = frame.contentDocument;
+  const state = ["status", "cycle", "orbit-status", "review-status"].map(id =>
+    doc?.getElementById("project-" + id)?.textContent).filter(Boolean).join(" · ");
+  throw Error("Timed out waiting for " + test + " | " + state);
+}
+async function navigate(url) {
+  const loaded = new Promise(resolve => frame.addEventListener("load", resolve, {once: true}));
+  if (url) frame.src = url;
+  else frame.contentWindow.location.reload();
+  await loaded;
+  const scene = new URL(frame.contentWindow.location.href).searchParams.get("project");
+  if (scene) await waitFor(() => frame.contentDocument.querySelector(
+    '[data-scene="' + CSS.escape(scene) + '"][aria-pressed="true"]'));
+  await waitFor(() => form()?.elements.seed.value !== "" && form()?.elements.seed.value != null);
+}
+function edit(seed) {
+  frame.contentDocument.getElementById("project-mode-pipeline").click();
+  form().elements.seed.value = seed;
+  form().requestSubmit();
+}
+async function run() {
+  await navigate("/?project=tectonic-grove");
+  edit("69173");
+  await navigate();
+  if (form().elements.seed.value !== "69173") throw Error("Named draft was replaced on reload");
+  frame.contentDocument.getElementById("project-blank").click();
+  edit("28465");
+  await navigate();
+  if (form().elements.seed.value !== "28465") throw Error("Untitled draft was replaced on reload");
+  await navigate("/?project=tectonic-grove");
+  if (form().elements.seed.value !== "69173") throw Error("A second draft overwrote the named scene");
+  await navigate("/?project=amber-gate");
+  const doc = frame.contentDocument;
+  const proto = frame.contentWindow.WebGL2RenderingContext.prototype;
+  const draw = proto.drawArraysInstanced;
+  let instances = 0;
+  try {
+    proto.drawArraysInstanced = function(mode, first, count, countInstances) {
+      draw.call(this, mode, first, count, countInstances);
+      if (count > 0 && this.getError() === this.NO_ERROR) instances += countInstances;
+    };
+    doc.querySelector('[data-project-view="3d"]').click();
+    await waitFor(() => {
+      const status = doc.getElementById("project-orbit-status");
+      if (!status.hidden) throw Error(status.textContent);
+      return instances >= 10;
+    });
+  } finally {
+    proto.drawArraysInstanced = draw;
+  }
+  doc.getElementById("project-frame-brush").click();
+  doc.getElementById("project-mode-pipeline").click();
+  const flowers = () => [...frame.contentDocument.querySelectorAll("#project-steps li > button:first-child")]
+    .find(button => button.textContent.includes("Le chemin des pétales"));
+  flowers().click();
+  let fields = doc.getElementById("project-event-form").elements;
+  if (fields.art_form.value !== "ribbon" || !fields.flowering.checked) throw Error("Missing authored ribbon");
+  fields.art_form.value = "ring";
+  fields.art_spread.value = "1.5";
+  fields.flowering.checked = false;
+  doc.getElementById("project-event-form").requestSubmit();
+  await navigate();
+  flowers().click();
+  fields = frame.contentDocument.getElementById("project-event-form").elements;
+  if (fields.art_form.value !== "ring" || fields.art_spread.value !== "1.5" || fields.flowering.checked)
+    throw Error("Changed brush shape, width or flowering was lost");
+  await navigate("/?project=world-tree");
+  const world = frame.contentDocument;
+  const webgl = frame.contentWindow.WebGL2RenderingContext.prototype, render = webgl.drawArraysInstanced;
+  let branchVertices = 0;
+  try {
+    webgl.drawArraysInstanced = function(mode,first,count,n) {
+      render.call(this,mode,first,count,n);
+      if (this.getError() === this.NO_ERROR) branchVertices = Math.max(branchVertices,count);
+    };
+    world.querySelector('[data-project-view="3d"]').click();
+    await waitFor(() => branchVertices>10000);
+  } finally {webgl.drawArraysInstanced = render;}
+  world.querySelector('[data-project-view="caves"]').click();
+  await waitFor(() => world.getElementById("project-orbit-status").hidden);
+  world.getElementById("project-mode-pipeline").click();
+  const landmarkButton=[...world.querySelectorAll("#project-steps li > button:first-child")]
+    .find(button => button.textContent.includes("Les racines soulèvent la crête"));
+  landmarkButton.click();
+  const rootFields=world.getElementById("project-event-form").elements;
+  if (rootFields.root_axes.value !== "6") throw Error("The authored deep root count was lost");
+  rootFields.twig_length_m.value = "3";
+  rootFields.resolution_m.value = "12";
+  rootFields.twig_radius.value = "180";
+  rootFields.twig_radius.dispatchEvent(new Event("input",{bubbles:true}));
+  rootFields.twig_y.value = "650";
+  rootFields.specimen_seed.value = "0";
+  world.getElementById("project-event-form").requestSubmit();
+  const updated = [...world.querySelectorAll("#project-steps li > button:first-child")]
+    .find(button => button.textContent.includes("Les racines soulèvent la crête"));
+  updated.click();
+  if (rootFields.twig_y.disabled || rootFields.twig_y.value !== "650" || rootFields.twig_radius.value !== "180"
+      || rootFields.resolution_m.value !== "12" || rootFields.twig_length_m.value !== "3" || rootFields.specimen_seed.value !== "0")
+    throw Error("The focused twig detail or specimen seed did not round-trip");
+  world.querySelector('[data-project-tab="terrain"]').click();
+  const setCycle = world.getElementById("project-playhead");
+  setCycle.value = "0"; setCycle.dispatchEvent(new Event("input"));
+  const voxel = world.getElementById("project-voxel-form");
+  voxel.closest("details").open = true;
+  voxel.elements.cy.value = "900"; voxel.elements.step.value = ".375";
+  voxel.elements.material.value = "7";
+  voxel.requestSubmit();
+  const canvas = voxel.querySelector("canvas");
+  await waitFor(() => !canvas.hidden);
+  function centreColor() {return canvas.getContext("2d").getImageData(80,50,1,1).data[0];}
+  if (centreColor() !== 217) throw Error("Expected air in the high-altitude section");
+  const rect=canvas.getBoundingClientRect();
+  canvas.dispatchEvent(new frame.contentWindow.MouseEvent("click", {clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2}));
+  await waitFor(() => !canvas.hidden && centreColor() === 81);
+  voxel.elements.orbit.click();
+  const status=world.getElementById("project-orbit-status");
+  await waitFor(() => status.textContent.includes("6 faces"));
+  voxel.elements.octant_depth.value = "1";
+  voxel.elements.material.value = "0";
+  voxel.elements.octant_depth.dispatchEvent(new Event("change"));
+  voxel.requestSubmit();
+  await waitFor(() => !canvas.hidden && centreColor() === 81);
+  const area = canvas.getBoundingClientRect();
+  canvas.dispatchEvent(new frame.contentWindow.MouseEvent("click", {clientX:area.left+area.width/2,clientY:area.top+area.height/2}));
+  await waitFor(() => !canvas.hidden && centreColor() === 217);
+  if (canvas.getContext("2d").getImageData(79,51,1,1).data[0] !== 81)
+    throw Error("Painting one octant changed a neighbouring rock voxel");
+  world.getElementById("project-undo").click();
+  voxel.requestSubmit();
+  await waitFor(() => !canvas.hidden && centreColor() === 81);
+  world.getElementById("project-undo").click();
+  voxel.requestSubmit();
+  await waitFor(() => !canvas.hidden && centreColor() === 217);
+
+  const {paintOctant} = await import("/voxels.js");
+  const source = [{origin:[0,0,0],extent_m:8,octree:7}];
+  const changed = paintOctant(source,[1,7,5],2,12);
+  if (source[0].octree !== 7 || changed[0].octree[6][2] !== 12 || changed[0].octree[1] !== 7)
+    throw Error("Painting a wet octant did not preserve its neighbours");
+  if (paintOctant(changed,[1,7,5],2,7)[0].octree !== 7)
+    throw Error("Equivalent octants did not collapse");
+  const imported = [{origin:[2,0,0],size:[5,2,3],pitch:1,runs:[[30,6]]}];
+  const clipped = paintOctant(imported,[6.75,1,2.25],1,0);
+  if (clipped[0] !== imported[0] || clipped[1].origin.join() !== "5,0,1" || clipped[1].extent_m !== 2)
+    throw Error("Painting the cropped edge of an imported block lost its bounds");
+
+  const {section,unpack} = await import("/map.js");
+  const encoded = field => btoa(String.fromCharCode(...new Uint8Array(field.buffer)));
+  const zero = encoded(new Float32Array(9));
+  const mapData = unpack({width:3,height:3,pitch:8,origin:[0,0],elevation:zero,ash:zero,rain:zero,
+    sections:"",sculpt:zero,cover:encoded(new Uint8Array(36)),
+    terrain_detail:encoded(new Float32Array([4,1,1,7,7,23,2,2,8,11,19])),
+    water_detail:encoded(new Float32Array([4,1,1,7,7,2,5,0,4,1,1,7,7,11,14,0]))});
+  const sectionCanvas=document.createElement("canvas");
+  sectionCanvas.width=300; sectionCanvas.height=220;
+  section(sectionCanvas,mapData,4,0,{showSurfaceWater:true,z:12,seaFillsCaves:false});
+  const pixels=sectionCanvas.getContext("2d").getImageData(160,0,1,220).data;
+  let wetBands=0,wetBefore=false;
+  for(let y=0;y<220;y++) {
+    const wet=pixels[4*y]===82 && pixels[4*y+1]===143;
+    if (wet && !wetBefore) wetBands++;
+    wetBefore=wet;
+  }
+  if (wetBands!==2) throw Error("The project section did not show both underground pools");
+
+  const {createTerrainViewport} = await import("/terrain3d.js");
+  const testCanvas = document.createElement("canvas");
+  document.body.append(testCanvas);
+  const localView = createTerrainViewport(testCanvas);
+  const prototype=WebGL2RenderingContext.prototype, upload=prototype.bufferData;
+  let points;
+  try {
+    prototype.bufferData=function(target,data,usage) {
+      if (target===this.ARRAY_BUFFER && data instanceof Float32Array) points=data;
+      return upload.call(this,target,data,usage);
+    };
+    const caps=localView.setSurvey({width:3,height:3,pitch:8,origin:[0,0],
+      elevation:new Float32Array(9),cover:new Uint8Array(36),
+      terrain_detail:new Float32Array([4,3.5,0,4.5,8,10,1,1,6])});
+    if (!caps.hasCaves || !points) throw Error("The refined lintel was lost in the orbit mesh");
+    const has=(x,y)=>points.some((v,i)=>i%9===0 && v===x && points[i+1]===y);
+    if (!has(-.5,5) || !has(.5,1) || !has(.5,-4)) throw Error("The orbit mesh missed a lintel or sill contact");
+    const slope={width:3,height:3,pitch:2,origin:[0,0],cover:new Uint8Array(36),
+      elevation:new Float32Array([0,0,0,0,2,0,0,0,0])};
+    const report={kind:"farm",structures_started:1,moved_m3:0};
+    localView.setSurvey({...slope,budgets:[report]});
+    if (points.length!==9*9) throw Error("A farm without earthworks changed the orbit surface");
+    localView.setSurvey({...slope,strokes_applied:[{...report,moved_m3:2}]});
+    if (points.length!==9*4*9 || !has(-1,1) || !has(-1,-1))
+      throw Error("Relief 3D smoothed a terrace lip at regional voxel pitch");
+  } finally { prototype.bufferData=upload; localView.destroy(); testCanvas.remove(); }
+
+  await (await import("/artist_views.js")).checkArtistViews(frame, navigate, waitFor);
+  await (await import("/artist_timeline.js")).checkArtistTimeline(frame, navigate, waitFor);
+  await (await import("/artist_masks.js")).checkArtistMasks(frame, waitFor);
+}
+try {
+  await run();
+  await fetch("/test-result", {method:"POST", body:"passed"});
+} catch (error) {
+  await fetch("/test-result", {method:"POST", body:error.stack || String(error)});
+}
+</script>

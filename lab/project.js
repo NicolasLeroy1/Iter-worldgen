@@ -1,9 +1,72 @@
-import { cell, draw, frame, growthLayers, paint, section, unpack } from "./map.js";
-import { operations } from "./sculpt.js";
+import { mapNavigation } from "./map-navigation.js";
+import { projectViews } from "./project-views.js";
+import { voxelSection, readVoxels } from "./voxels.js";
+import { featureMaskForm, slopeAtCell } from "./terrain-masks.js";
+import { artControls } from "./brushes.js";
+import { recover, remember } from "./recovery.js";
+import { cell, draw, growthLayers, layerReading, paint, roadAt, section, settlementReading, structureAt, unpack } from "./map.js";
+import { directed, operations, processFigures } from "./sculpt.js";
+import {
+  createBranch,
+  createHistory,
+  createThrottledSaver,
+  commitState,
+  currentBranch,
+  listBranches,
+  redoState,
+  removeInfluence,
+  switchBranch,
+  toggleInfluenceMute,
+  undoState,
+  upsertInfluence,
+} from "./ui/state.js";
+import {
+  cancelJob,
+  fetchJobSurfaceMesh,
+  fetchJobTreeMesh,
+  jsonPost,
+  runJob as apiRunJob,
+  successful,
+} from "./ui/api.js";
+import { renderInfluenceLanes } from "./ui/timeline.js";
+import {
+  COUPLED_INFLUENCE_KINDS,
+  DERIVED_FIELDS,
+  populateInfluenceForm,
+  readInfluenceForm,
+  renderDiagnostics,
+} from "./ui/inspector.js";
 
 const get = id => document.getElementById("project-" + id);
 const format = "iter-worldgen-project";
 const precision = new Intl.NumberFormat("fr", { maximumFractionDigits: 1 });
+const soundingMetres = new Intl.NumberFormat("fr", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function berthReading(settlements, [x, z]) {
+  const berths = settlements?.berths;
+  if (!berths?.length) return "";
+  let closest, distance = Infinity;
+  for (const berth of berths) {
+    const mooring = berth.approach[0];
+    if (!mooring) continue;
+    const metres = Math.hypot(mooring[0] - x, mooring[1] - z);
+    if (metres < distance) { closest = berth; distance = metres; }
+  }
+  const open = berths.filter(b => b.navigable).length;
+  let text = " · Accès portuaires ouverts " + open + "/" + berths.length;
+  if (!closest) return text;
+  const vessel = settlements.structures.find(s => s.id === closest.vessel_id);
+  const name = vessel?.kind === "cargo_boat" ? "Navire marchand" : "Bateau de pêche";
+  text += " · " + name + " le plus proche · accès " + (closest.navigable ? "ouvert" : "fermé")
+    + " · Profondeur minimale " + soundingMetres.format(closest.depth_m) + " m"
+    + " · Tirant d’eau " + soundingMetres.format(closest.draft_m) + " m";
+  if (!closest.navigable) {
+    const pier = settlements.structures.find(s => s.id === closest.pier_id);
+    if (pier?.damage > 0) text += " · Ponton endommagé à " + Math.round(100*pier.damage) + " %";
+    if (vessel?.damage > 0) text += " · Coque endommagée à " + Math.round(100*vessel.damage) + " %";
+  }
+  return text;
+}
 const whole = new Intl.NumberFormat("fr", { maximumFractionDigits: 0 });
 const weatherKinds = new Set(["rain", "ash"]);
 const globalKinds = new Set(["talus", "runoff", "wind"]);
@@ -31,7 +94,12 @@ function duration(process) {
 }
 
 function totalCycles(project) {
-  return baseCycles(project) + project.strokes.reduce((total, stroke) => total + duration(stroke.process), 0);
+  const infEnd = (project.influences || []).map(inf => inf.end_tick || 0);
+  return Math.max(
+    baseCycles(project) + project.strokes.reduce((total, stroke) => total + duration(stroke.process), 0),
+    project.total_cycles ?? 0,
+    ...infEnd,
+  );
 }
 
 // Each insertion addresses the timeline as it stood when that stroke was recorded.
@@ -41,9 +109,9 @@ function retimeStrokes(previous, next) {
   const baseTicks = document => {
     const ticks = [];
     for (const pass of document.recipe.passes || []) {
-      for (let i = 0; i < Math.min(48, pass.cycles); i++) ticks.push(pass.id + "/" + i);
+      for (let i = 0; i < Math.min(256, pass.cycles); i++) ticks.push(pass.id + "/" + i);
     }
-    const total = Math.min(128, baseCycles(document));
+    const total = Math.min(512, baseCycles(document));
     while (ticks.length < total) ticks.push("idle/" + ticks.length);
     return ticks;
   };
@@ -93,20 +161,29 @@ function identifier() {
 
 function normalize(project) {
   const source = structuredClone(project);
-  if (source.format !== format || source.revision !== 1 || !source.recipe || typeof source.recipe !== "object") {
+  if (source.format !== format || (source.revision !== 1 && source.revision !== 2) || !source.recipe || typeof source.recipe !== "object") {
     throw Error("Projet Iter Worldgen attendu.");
   }
   source.events ??= [];
   source.strokes ??= [];
+  source.influences ??= [];
   source.masks ??= {};
   source.view ??= {};
+  if (!Array.isArray(source.events) || source.events.some(event =>
+    !event || !(weatherKinds.has(event.kind) || event.kind === "excavate") || !Number.isInteger(event.cycle))) {
+    throw Error("Les événements du projet sont invalides.");
+  }
+  if (source.recipe.passes != null && (!Array.isArray(source.recipe.passes) ||
+    source.recipe.passes.some(pass => !Object.hasOwn(operations, pass?.kind)))) {
+    throw Error("Les opérations du projet sont invalides.");
+  }
   const ids = new Set();
-  if (!Array.isArray(source.strokes) || source.strokes.length > 32 || source.strokes.some(stamp =>
-    !Number.isInteger(stamp?.at) || stamp.at < 0 || stamp.at > 128 || !Object.hasOwn(palette, stamp.process?.kind)
-    || !Number.isInteger(duration(stamp.process)) || duration(stamp.process) < 1 || duration(stamp.process) > 48)) {
+  if (!Array.isArray(source.strokes) || source.strokes.length > 128 || source.strokes.some(stamp =>
+    !Number.isInteger(stamp?.at) || stamp.at < 0 || stamp.at > 512 || !Object.hasOwn(palette, stamp.process?.kind)
+    || !Number.isInteger(duration(stamp.process)) || duration(stamp.process) < 1 || duration(stamp.process) > 256)) {
     throw Error("Les gestes du projet sont invalides.");
   }
-  for (const entry of [...(source.recipe.events || []), ...(source.recipe.passes || []), ...source.events, ...source.strokes]) {
+  for (const entry of [...(source.recipe.events || []), ...(source.recipe.passes || []), ...source.events, ...source.strokes, ...source.influences]) {
     if (typeof entry.id !== "string" || !entry.id || ids.has(entry.id)) entry.id = identifier();
     ids.add(entry.id);
   }
@@ -121,61 +198,17 @@ function fromRecipe(recipe) {
   };
 }
 
-function storage() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("iter-worldgen-studio", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("projects");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function recover() {
-  const database = await storage();
-  try {
-    return await new Promise((resolve, reject) => {
-      const reading = database.transaction("projects").objectStore("projects").get("recovery");
-      reading.onsuccess = () => resolve(reading.result);
-      reading.onerror = () => reject(reading.error);
-    });
-  } finally {
-    database.close();
-  }
-}
-
-async function remember(project) {
-  const database = await storage();
-  try {
-    await new Promise((resolve, reject) => {
-      const transaction = database.transaction("projects", "readwrite");
-      transaction.objectStore("projects").put(project, "recovery");
-      transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } finally {
-    database.close();
-  }
-}
-
-async function successful(response) {
-  if (!response.ok) {
-    const detail = await response.text();
-    let value;
-    try {
-      value = JSON.parse(detail);
-    } catch {}
-    throw Error(value?.error || value?.message || detail || "Requête interrompue.");
-  }
-  return response;
-}
-
-function jsonPost(path, body) {
-  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(successful);
-}
-
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function defaultDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function button(label, action, title = label) {
@@ -193,11 +226,13 @@ function slug(title) {
     .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "terrain";
 }
 
-export function mountProjectStudio({ legacyRecipe, download }) {
+export function mountProjectStudio({ legacyRecipe = () => null, download = defaultDownload } = {}) {
   const workspace = get("workspace");
   const map = get("map");
   const form = get("event-form");
   const eventFields = form.elements;
+  const influenceForm = get("influence-form");
+  const art = artControls(get("art"), eventFields.bearing);
   const compareForm = get("compare-form");
   const terrainFields = get("terrain-form").elements;
   const heightFields = get("height-form").elements;
@@ -208,17 +243,21 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   const motifs = new Map();
   let project, rawSurvey, survey, raster, comparison, viewport, orbitSurvey, orbitMesh, pendingViewport, currentScene;
   let activeTab = "events", activeView = "map", point = [0, 0], currentCycle = -1;
-  let undo = [], redo = [], selected = null, placing = null, stroke, hover;
-  let renderJob, exportJob, sampleTimer, drawFrame, saveTimer, operationToken = 0;
-  let busyWithFile = false, validProject = false, active = false, needsSample = true;
+  let historyState = null, selected = null, selectedInfluence = null, placing = null, stroke, hover;
+  let renderJob, exportJob, sampleTimer, drawFrame, operationToken = 0;
+  let busyWithFile = false, validProject = false, active = true, needsSample = true;
+  let pendingCamera, voxelDisplay, displayedOrbitMode, sectionRange, displayedSectionRange;
+  let sectionFocus, sectionGeometry;
   let sceneCatalog;
   let motifCatalog;
-  let lastSaved = Promise.resolve();
   let activeMaskImage = null;
   let validity = 0;
   let mode = "step", brushArmed = false;
 
   for (const [kind, [label]] of Object.entries(palette)) eventFields.kind.add(new Option(label, kind));
+  for (const [kind, [label]] of Object.entries(palette)) influenceForm.elements.kind.add(new Option(label, kind));
+  for (const [kind, label] of Object.entries(COUPLED_INFLUENCE_KINDS)) influenceForm.elements.kind.add(new Option(label, kind));
+  for (const [value, label] of DERIVED_FIELDS) influenceForm.elements.field_name.add(new Option(label, value));
   for (const [name, [label]] of Object.entries(materials)) materialFields.material.add(new Option(label, name));
 
   function message(value) {
@@ -233,26 +272,94 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     });
   }
 
-  function autosave() {
-    clearTimeout(saveTimer);
-    if (!validProject || !project) return;
-    const snapshot = project;
-    saveTimer = setTimeout(() => {
-      lastSaved = lastSaved.catch(() => {}).then(() => remember(snapshot));
-      lastSaved.catch(() => {
+  const viewSaver = createThrottledSaver(
+    (snapshot, scene) => remember(snapshot, scene),
+    350,
+    () => {
+      if (active) message("Récupération automatique indisponible. Enregistrez le projet pour le conserver.");
+    },
+  );
+  window.addEventListener("pagehide", () => viewSaver.flush());
+
+  function autosave(immediate = true) {
+    if (immediate) {
+      viewSaver.cancel();
+      const snapshot = project;
+      remember(snapshot, currentScene).catch(() => {
         if (project === snapshot && active) message("Récupération automatique indisponible. Enregistrez le projet pour le conserver.");
       });
-    }, 350);
+    } else {
+      viewSaver.schedule(project, currentScene);
+    }
   }
 
   function updateView(updates) {
+    if ("cycles" in updates) clearSection();
     project = { ...project, view: { ...project.view, ...updates } };
-    autosave();
+    if (historyState) {
+      currentBranch(historyState).current.project = structuredClone(project);
+    }
+    autosave(!("cycles" in updates) || Object.keys(updates).length > 1);
+  }
+
+  const maskSelection = featureMaskForm(get("mask-features"), {
+    read: bytes, repaint: paintSoon,
+    requestSurvey() {
+      get("preview").checked = false;
+      setView("map");
+      queueSample();
+    },
+    apply(values, source) {
+      const current = maskSource();
+      if (!current.enabled || !current.survey || current.survey !== source.survey ||
+          current.kind !== source.kind || current.original !== source.original) {
+        syncMasks();
+        return;
+      }
+      get("mask-tool").value = "paint";
+      commit({ ...project, masks: { ...project.masks, [source.kind]: encoded(values) } });
+    }
+  });
+
+  function maskSource() {
+    const kind = get("mask-kind").value;
+    const enabled = active && activeTab === "masks" && get("mask-tool").value === "features";
+    const shape = enabled && project ? grid(project) : null;
+    const exact = shape && canStamp() && survey?.width === shape.width && survey.height === shape.height;
+    return { enabled, kind, cycle: enabled && project ? selectedCycle() : 0, survey: exact ? survey : null,
+      original: enabled ? project?.masks?.[kind] : null, busy: Boolean(renderJob || busyWithFile) };
+  }
+
+  function syncMasks() {
+    const source = maskSource();
+    get("mask-clear").disabled = !project?.masks?.[source.kind] || busyWithFile;
+    const importForm = get("mask-import");
+    importForm.elements.file.disabled = importForm.elements.apply.disabled = !project || busyWithFile;
+    if (project) {
+      const { width, height } = grid(project);
+      get("mask-format").textContent = `PNG 8/16 bits ou EXR linéaire de 0 à 1 · ${width} × ${height} pixels · nord en haut.`;
+    }
+    get("mask-brush").hidden = source.enabled;
+    get("mask-stamp").hidden = source.kind !== "influence";
+    if (source.enabled) {
+      get("stroke-help").textContent = (source.kind === "protection"
+        ? "En or, la surface qui sera protégée."
+        : "En vert, la zone où les processus seront actifs. La transition adoucit les bords de la sélection.") +
+        " Appliquer fige ce masque pour toute la simulation.";
+    } else {
+      get("stroke-help").textContent = source.kind === "influence"
+        ? "Le pinceau atténue les processus. La gomme rétablit leur intensité."
+        : "Tracez sur la carte pour protéger le terrain.";
+    }
+    maskSelection.sync(source);
   }
 
   function refreshActions() {
-    get("undo").disabled = !undo.length;
-    get("redo").disabled = !redo.length;
+    review.sync();
+    syncMasks();
+    const activeBranch = historyState ? currentBranch(historyState) : null;
+    get("undo").disabled = !(activeBranch && activeBranch.entries.length > 0);
+    get("redo").disabled = !(activeBranch && activeBranch.redo.length > 0);
     get("save").disabled = !project || busyWithFile;
     get("export").disabled = !project || Boolean(exportJob) || busyWithFile;
     get("cancel").hidden = !renderJob && !exportJob;
@@ -278,6 +385,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     get("brush").setAttribute("aria-pressed", String(armed));
     get("brush-hint").hidden = !armed;
     if (armed) {
+      mapNav.setPan(false);
       setPlacing(false);
       setView("map");
       if (get("preview").checked || comparison || needsSample && !renderJob) {
@@ -313,31 +421,8 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     }
   }
 
-  function cancel(job) {
-    if (!job) return;
-    job.canceled = true;
-    if (job.id) fetch("/api/v2/jobs/" + encodeURIComponent(job.id), { method: "DELETE" }).catch(() => {});
-  }
-
-  async function runJob(job, body, progress) {
-    const started = await (await jsonPost("/api/v2/jobs", body)).json();
-    if (!started.id) throw Error("Le calcul n’a pas reçu d’identifiant.");
-    job.id = started.id;
-    if (job.canceled) {
-      cancel(job);
-      return null;
-    }
-    const route = "/api/v2/jobs/" + encodeURIComponent(job.id);
-    while (!job.canceled) {
-      const state = await (await fetch(route).then(successful)).json();
-      if (state.status === "succeeded") return fetch(route + "/result").then(successful);
-      if (state.status === "failed") throw Error(state.error || "Calcul interrompu.");
-      if (state.status === "cancelled") return null;
-      if (typeof state.progress === "number") progress(state.progress * 100);
-      await sleep(180);
-    }
-    return null;
-  }
+  const cancel = cancelJob;
+  const runJob = apiRunJob;
 
   function labelCycle() {
     const total = totalCycles(project);
@@ -352,18 +437,191 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     if (compareForm.elements.start.valueAsNumber > requested) compareForm.elements.start.value = requested;
   }
 
+  let voxelFrame, voxelRequest=0;
+  const clearSection = voxelSection(get("voxel-form"), () => ({
+    project, cycles:selectedCycle(), shape:grid(project), point,
+    elevation:survey && cell(survey,point)>=0 ? survey.elevation[cell(survey,point)] : 0
+  }), commit, frame => {voxelFrame=frame; setView("voxels");});
+
+  const mapNavigationControls = {
+    in:get("map-in"), out:get("map-out"), pan:get("map-pan"), fit:get("map-fit"),
+  };
+  const mapNav = mapNavigation(map, mapNavigationControls, {
+    survey:() => survey, redraw:paintSoon, frameBrush,
+    leaveBrush() { hover=undefined; setPlacing(false); setBrush(false); },
+  });
+  function reviewReady() {
+    if (!active || !survey || needsSample || rawSurvey?.preview || comparison || renderJob || currentCycle!==selectedCycle()) return false;
+    if (activeView==="section" && survey.settlements)
+      return sectionGeometry?.source===rawSurvey && sectionGeometry.z===point[1] && Boolean(sectionGeometry.vertices);
+    if (activeView==="voxels") return voxelDisplay?.cycle===currentCycle && voxelDisplay.revision===validity;
+    if (activeView==="3d" || activeView==="caves") return displayedOrbitMode===activeView && orbitSurvey===rawSurvey && !pendingCamera;
+    return true;
+  }
+  function applyCamera() {
+    if (pendingCamera && pendingCamera.mode===activeView && currentCycle===selectedCycle()) {
+      viewport.restoreCamera(pendingCamera.pose);
+      pendingCamera=undefined;
+    }
+  }
+  function captureView() {
+    const view={mode:activeView, cycle:currentCycle, point:[...point], layer:get("layer").value};
+    if (activeView==="map") {
+      const f=mapNav.transform();
+      view.map={center:f.center,zoom:f.zoom};
+    } else if (activeView==="section") {
+      redraw();
+      view.elevation_range=[...displayedSectionRange];
+      if (sectionFocus?.center.every((v,i) => v === point[i])) view.span_m = sectionFocus.span;
+    } else {
+      view.camera=viewport.camera();
+      if (activeView==="voxels") view.tile={center:[...voxelDisplay.center],pitch:voxelDisplay.pitch};
+    }
+    return view;
+  }
+  function recallView(view, withCycle) {
+    if (cell(grid(project),view.point)<0) throw Error("Ce cadrage se trouve hors de l’emprise actuelle.");
+    setPlacing(false); setBrush(false);
+    if (activeTab==="masks" && view.mode!=="map") selectTab("events");
+    point=[...view.point];
+    if (view.mode === "map") mapNav.restore(view.map);
+    if (view.mode === "section") restoreSection(view);
+    if (view.mode === "voxels") {
+      voxelFrame=structuredClone(view.tile);
+      const fields=get("voxel-form").elements;
+      [fields.cx.value,fields.cy.value,fields.cz.value]=voxelFrame.center;
+      fields.step.value=voxelFrame.pitch;
+    }
+    const cycle=withCycle ? Math.min(view.cycle,totalCycles(project)) : selectedCycle();
+    const resample=needsSample || currentCycle!==cycle || Boolean(renderJob) || rawSurvey?.preview;
+    comparison=undefined;
+    get("preview").checked=false;
+    const layer = [...get("layer").options].some(o => o.value===view.layer) ? view.layer : "relief";
+    updateView({cycles:cycle,layer});
+    get("layer").value=layer;
+    labelCycle(); paintLayer();
+    setView(view.mode);
+    pendingCamera=view.camera && {mode:view.mode,pose:view.camera};
+    if (resample) queueSample(0);
+    else if (view.camera && view.mode!=="voxels" && orbitSurvey===rawSurvey) applyCamera();
+  }
+  const review = projectViews({
+    bookmarks:() => project?.view.bookmarks ?? [],
+    save:bookmarks => updateView({bookmarks}),
+    ready:reviewReady, read:captureView, recall:recallView,
+    needsSurvey:() => active && project && !renderJob && (needsSample || !survey || rawSurvey?.preview || comparison || currentCycle!==selectedCycle()),
+    requestSurvey:() => {get("preview").checked=false; queueSample();},
+    hold:view => {if (view.mode==="section") restoreSection(view);},
+    capture:() => {
+      redraw();
+      if (activeView==="map") return map;
+      if (activeView==="section") return get("cut");
+      return viewport.capture();
+    },
+    download, filename:() => slug(project.recipe.title),
+  });
+
+  function setSectionRange(range) {
+    sectionRange=range;
+    get("section-fit").hidden=activeView!=="section" || !range;
+    paintSoon();
+  }
+  function restoreSection(view) {
+    sectionFocus = view.span_m > 0 ? {center:[...view.point], span:view.span_m} : undefined;
+    setSectionRange(view.elevation_range);
+  }
+  get("section-fit").onclick=() => setSectionRange();
+
+  function sectionFeature() {
+    const selected = survey && structureAt(survey,point);
+    if (selected?.grading || selected?.kind==="refuge") return selected;
+    const crossing=survey && roadAt(survey,point);
+    if (crossing) return crossing;
+    let nearest, distance = Infinity;
+    for (const structure of survey?.settlements?.structures ?? []) {
+      if (structure.kind !== "refuge") continue;
+      const metres = Math.hypot(structure.x-point[0], structure.z-point[1]);
+      if (metres < distance) { nearest = structure; distance = metres; }
+    }
+    return nearest;
+  }
+  get("refuge-cut").onclick = () => {
+    if (sectionGeometry?.error) sectionGeometry = undefined;
+    if (activeView === "section" && sectionFocus?.center.every((v,i) => v === point[i])) {
+      sectionFocus = undefined;
+      setSectionRange();
+      return;
+    }
+    const lot = sectionFeature();
+    if (!lot) return;
+    const center = [lot.x, lot.z];
+    if (lot.route) {
+      sectionFocus={center,span:Math.max(survey.pitch*5,lot.route.width_m*8)};
+      setPoint(center);
+      setSectionRange([lot.y-4,lot.y+4]);
+      setView("section");
+      return;
+    }
+    const cave = lot.kind === "refuge";
+    const levels = lot.grading?.targets?.length ? lot.grading.targets : [lot.base_m];
+    sectionFocus = {center, span: Math.max(survey.pitch*5, (cave ? 10 : 2)*Math.max(lot.width_m,lot.length_m))};
+    setPoint(center);
+    setSectionRange(cave ? [lot.base_m - 4, lot.base_m + Math.max(12,lot.height_m*4)] :
+      [Math.min(...levels)-3, Math.max(...levels)+lot.height_m+3]);
+    setView("section");
+  };
+
+  function sectionVertices() {
+    if (!survey.settlements) return;
+    const source = rawSurvey;
+    const z = point[1];
+    if (sectionGeometry?.source !== source || sectionGeometry.z !== z) {
+      const {structures = [], routes = [], berths} = source.settlements;
+      const lots = structures.filter(b => Math.abs(b.z-z) <= Math.hypot(b.width_m,b.length_m)*.5);
+      const paths = routes.filter(r => r.points.some(p => p[2] <= z+r.width_m) &&
+                                       r.points.some(p => p[2] >= z-r.width_m));
+      const request = sectionGeometry = {source, z};
+      if (!lots.length && !paths.length) {
+        request.vertices = new Float32Array();
+        return request.vertices;
+      }
+      surfaceGeometry(source, {structures:lots, routes:paths, berths}).then(vertices => {
+        if (sectionGeometry !== request) return;
+        request.vertices = vertices;
+        paintSoon();
+        review.sync();
+      }).catch(error => {
+        if (sectionGeometry === request) {
+          request.error = true;
+          message(error.message);
+        }
+      });
+    }
+    return sectionGeometry.vertices;
+  }
+
+  async function surfaceGeometry(frame, settlements, minerals) {
+    const {width,height,pitch,origin,elevation,terrain_detail,budgets,strokes_applied} = frame;
+    const response = await successful(await fetch("/api/v2/surface-mesh", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({width,height,pitch,origin,elevation,terrain_detail,budgets,strokes_applied,settlements,minerals})
+    }));
+    return new Float32Array(await response.arrayBuffer());
+  }
+
   function showSurvey(result, expectedCycle) {
     rawSurvey = result;
     survey = unpack({ ...result });
     if (project.recipe.passes == null && Array.isArray(result.recipe?.passes) && !result.preview) {
       project = normalize({ ...project, recipe: { ...project.recipe, passes: result.recipe.passes } });
+      autosave();
       listEvents();
       eventForm(findSelected());
     }
     currentCycle = result.cycle ?? expectedCycle;
     if (cell(survey, point) < 0) point = survey.origin.map((start, axis) => start + (axis ? survey.height : survey.width) * survey.pitch * 0.5);
     paintLayer();
-    if (activeView === "3d" || activeView === "caves") updateOrbit();
+    if (["3d","caves","voxels"].includes(activeView)) updateOrbit();
     labelCycle();
   }
 
@@ -409,13 +667,14 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       const result = await response.json();
       if (job !== renderJob) return;
       const current = result.survey ?? result;
+      if (!current.preview && job.id) current._jobId = job.id;
       if (fullPipeline) updateView({ cycles: -1 });
       showSurvey(current, target);
+      syncInfluences();
       needsSample = false;
       showBudget();
       if (version === validity && !current.preview) {
         validProject = true;
-        autosave();
       }
       message(fullPipeline ? "Recette simulée jusqu’au cycle " + currentCycle + "."
         : current.preview ? "Aperçu basse résolution. Désactivez-le pour appliquer un geste." : "");
@@ -428,6 +687,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   }
 
   function selectTab(name) {
+    if (stroke) endStroke(false);
     activeTab = name;
     hover = undefined;
     for (const control of workspace.querySelectorAll("[data-project-tab]")) {
@@ -439,35 +699,38 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       setPlacing(false);
       setBrush(false);
     }
-    if (name === "masks") {
-      get("stroke-help").textContent = get("mask-kind").value === "influence"
-        ? "Le pinceau atténue les processus. La gomme rétablit leur intensité."
-        : "Tracez sur la carte pour protéger le terrain.";
-      setView("map");
-    }
+    if (name === "masks") {mapNav.setPan(false); setView("map");}
+    syncMasks();
     if (name === "scenes") loadScenes();
     paintSoon();
   }
 
   async function setView(name) {
     activeView = name;
+    pendingCamera=undefined;
+    if (name==="voxels") voxelDisplay=undefined;
+    get("section-fit").hidden=name!=="section" || !sectionRange;
+    get("map-nav").hidden = name !== "map";
+    review.sync();
     for (const control of workspace.querySelectorAll("[data-project-view]")) {
       control.setAttribute("aria-pressed", String(control.dataset.projectView === name));
     }
-    const orbit = name === "3d" || name === "caves";
+    const orbit = ["3d","caves","voxels"].includes(name);
     map.hidden = name !== "map";
     get("orbit").hidden = !orbit;
+    get("frame-brush").hidden = !["map","3d","caves"].includes(name);
     get("cut").hidden = name !== "section";
     get("orbit-status").hidden = true;
     if (orbit) {
       try {
         pendingViewport ??= import("./terrain3d.js").then(({ createTerrainViewport }) => createTerrainViewport(get("orbit")));
         viewport = await pendingViewport;
-        if (!["3d", "caves"].includes(activeView)) return;
+        if (!["3d", "caves","voxels"].includes(activeView)) return;
         updateOrbit();
+        syncOrbitGizmo();
         viewport.resize();
       } catch {
-        if (!["3d", "caves"].includes(activeView)) return;
+        if (!["3d", "caves","voxels"].includes(activeView)) return;
         get("orbit-status").textContent = "La vue 3D nécessite WebGL 2. La carte et la coupe restent disponibles.";
         get("orbit-status").hidden = false;
       }
@@ -475,23 +738,97 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     paintSoon();
   }
 
-  function updateOrbit() {
+  async function updateVoxelOrbit() {
+    const status=get("orbit-status"), ticket=++voxelRequest, doc=project, revision=validity;
+    voxelDisplay=undefined; review.sync();
+    const i=survey ? cell(survey,point) : -1;
+    const landmark=rawSurvey?.plants?.find(p => p.cell===i && p.joints);
+    const pitch=voxelFrame?.pitch || Math.max(grid(project).pitch,(landmark?.height || 0)/66,(landmark?.radius || 0)/38);
+    const altitude=(i>=0 ? survey.elevation[i] : 0)+.42*(landmark?.height || 0);
+    const [x,y,z]=voxelFrame?.center || [point[0],altitude,point[1]];
+    const size=[81,81,41], cycles=selectedCycle();
+    status.hidden=false; status.textContent="Lecture du bloc de voxels…";
+    orbitSurvey=undefined;
+    try {
+      const window={origin:[x-40*pitch,y-40*pitch,z-40*pitch],size,pitch};
+      const data=await readVoxels(doc,cycles,window);
+      if (ticket!==voxelRequest || activeView!=="voxels" || validity!==revision || selectedCycle()!==cycles) return;
+      const faces=viewport.setVoxelTile(data,size,window);
+      voxelDisplay={cycle:cycles,revision,center:[x,y,z],pitch};
+      applyCamera(); review.sync();
+      status.textContent=faces ? "Cycle "+cycles+" · pas "+pitch+" m · "+faces.toLocaleString("fr")+" faces" : "Le bloc contient uniquement de l’air.";
+    } catch (error) {
+      if (ticket===voxelRequest && activeView==="voxels") status.textContent=error.message;
+    }
+  }
+
+  let plantMeshes;
+  async function updateOrbit() {
     if (!viewport) return;
+    if (activeView==="voxels") return updateVoxelOrbit();
     const caves = activeView === "caves";
     viewport.setMode(caves ? "caves" : "surface");
-    if (rawSurvey && rawSurvey !== orbitSurvey) {
-      orbitMesh = viewport.setSurvey(rawSurvey);
-      orbitSurvey = rawSurvey;
+    const current = rawSurvey;
+    try {
+      if (current && current !== orbitSurvey) {
+        if (current.plants?.length && !plantMeshes) {
+          plantMeshes = fetch("/api/v2/plant-meshes").then(successful).then(r => r.json())
+            .then(shapes => Object.fromEntries(Object.entries(shapes).map(([name, raw]) =>
+              [name, new Float32Array(bytes(raw).buffer)]))).catch(error => { plantMeshes = undefined; throw error; });
+        }
+        const shapes = current.plants?.length ? {...await plantMeshes} : {};
+        for (const tree of (current.plants || []).filter(p => p.joints)) {
+          if (current !== rawSurvey) return;
+          const treeKey = tree.id ? "tree-"+tree.id : "tree-cell-"+tree.cell;
+          if (current._jobId && tree.id && !current.preview) {
+            try {
+              shapes[treeKey] = await fetchJobTreeMesh(current._jobId, tree.id);
+              continue;
+            } catch {}
+          }
+          const response = await successful(await fetch("/api/v2/tree-mesh", {
+            method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(tree)
+          }));
+          shapes[treeKey] = new Float32Array(await response.arrayBuffer());
+        }
+        if (current !== rawSurvey || activeView !== (caves ? "caves" : "3d")) return;
+        let surface;
+        if (current.settlements || current.minerals?.triangles?.length) {
+          if (current._jobId && !current.preview) {
+            try {
+              surface = await fetchJobSurfaceMesh(current._jobId);
+            } catch {
+              surface = await surfaceGeometry(current, current.settlements, current.minerals);
+            }
+          } else {
+            surface = await surfaceGeometry(current, current.settlements, current.minerals);
+          }
+          if (current!==rawSurvey || activeView!==(caves ? "caves" : "3d")) return;
+        }
+        orbitMesh = viewport.setSurvey(current, shapes, surface);
+        orbitSurvey = current;
+        syncOrbitGizmo();
+      }
+      if (orbitSurvey===rawSurvey && current) {
+        displayedOrbitMode=caves ? "caves" : "3d";
+        applyCamera();
+        review.sync();
+      }
+      get("orbit-status").textContent = "Ce cycle ne contient aucune cavité ni racine structurale.";
+      get("orbit-status").hidden = !caves || Boolean(orbitMesh?.hasCaves || orbitMesh?.hasRoots);
+    } catch (error) {
+      if (current !== rawSurvey) return;
+      get("orbit-status").textContent = error.message;
+      get("orbit-status").hidden = false;
     }
-    get("orbit-status").textContent = "Les cavités de ce cycle seront visibles ici.";
-    get("orbit-status").hidden = !caves || Boolean(orbitMesh?.hasCaves);
   }
 
   function overlayMask() {
     const kind = get("mask-kind").value;
     const shape = grid(project);
     const value = project.masks[kind];
-    const buffer = stroke?.kind === kind ? stroke.values : value;
+    const feature = maskSelection.values();
+    const buffer = get("mask-tool").value === "features" ? feature : stroke?.kind === kind ? stroke.values : value;
     if (!buffer) return;
     if (!activeMaskImage || activeMaskImage.buffer !== buffer || stroke) {
       const image = document.createElement("canvas");
@@ -500,9 +837,10 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       const context = image.getContext("2d");
       const pixels = context.createImageData(shape.width, shape.height);
       const source = typeof buffer === "string" ? bytes(buffer) : buffer;
-      const color = kind === "protection" ? [245, 180, 59] : [187, 105, 226];
+      const color = kind === "protection" ? [245, 180, 59] : feature ? [81, 200, 125] : [187, 105, 226];
       for (let i = 0; i < source.length; i++) {
-        const opacity = kind === "protection" ? (source[i] ? 104 : 0) : (255 - source[i]) * 0.46;
+        const opacity = kind === "protection" ? (source[i] ? 112 : 0) :
+          (feature ? source[i] : 255 - source[i]) * 0.48;
         const offset = i * 4;
         pixels.data[offset] = color[0];
         pixels.data[offset + 1] = color[1];
@@ -512,7 +850,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       context.putImageData(pixels, 0, 0);
       activeMaskImage = { buffer, image };
     }
-    const position = frame(map, survey);
+    const position = mapNav.transform();
     const [left, top] = position.point(...shape.origin);
     map.getContext("2d").drawImage(activeMaskImage.image, left, top,
       shape.width * shape.pitch * position.ppm, shape.height * shape.pitch * position.ppm);
@@ -521,16 +859,25 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   function redraw() {
     if (!survey || !raster || !active) return;
     const index = cell(survey, point);
+    const sectionFocused = activeView === "section" && sectionFocus
+      && sectionFocus.center.every((v,i) => v === point[i]);
+    const lot = sectionFeature();
+    get("refuge-cut").hidden = !sectionFocused && !lot;
+    get("refuge-cut").textContent = sectionFocused ? "Revoir toute la coupe" :
+      lot?.kind === "refuge" ? "Cadrer l’abri en coupe" :
+      lot?.route ? "Cadrer la chaussée en coupe" : "Cadrer la parcelle en coupe";
     if (activeView === "section" && index >= 0) {
-      section(get("cut"), survey, index, 0, { seaFillsCaves: false, showSurfaceWater: true });
+      displayedSectionRange=section(get("cut"), survey, index, sectionFocused ? sectionFocus.span : 0, {
+        seaFillsCaves:false, showSurfaceWater:true, z:point[1], elevationRange:sectionRange, settlementVertices:sectionVertices(),
+      });
     }
     if (activeView === "map") {
       const draft = { x: eventFields.x.valueAsNumber, z: eventFields.z.valueAsNumber,
-        bearing: eventFields.bearing.valueAsNumber, radius: eventFields.radius.valueAsNumber, kind: "sculpt" };
+        bearing: eventFields.bearing.valueAsNumber, radius: eventFields.radius.valueAsNumber, kind: "sculpt", brushKind: eventFields.kind.value, ...art.values() };
       const entry = findSelected();
       const location = entry?.path?.[0] ?? [entry?.x, entry?.z];
       const mark = activeTab === "events" && entry?.radius && !placing && location.every(Number.isFinite)
-        ? { ...entry, x: location[0], z: location[1], bearing: entry.bearing || 0, kind: "sculpt" } : null;
+        ? { ...entry, brushKind: entry.kind, x: location[0], z: location[1], bearing: entry.bearing || 0, kind: "sculpt" } : null;
       const marker = brushArmed && hover ? { ...draft, x: hover[0], z: hover[1], bearing: draft.bearing || 0 } : draft;
       const preview = activeTab === "events" && (placing || brushArmed && hover) && marker.radius > 0
         && [marker.x, marker.z, marker.bearing].every(Number.isFinite) ? marker : null;
@@ -540,36 +887,54 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       };
       const motifPreview = activeTab === "events" && get("motif-panel").open && motifFields.motif.value
         && [motif.x, motif.z, motif.radius, motif.bearing].every(Number.isFinite) ? motif : null;
-      draw(map, survey, raster, -1, point, mark ? [mark] : [], preview || motifPreview);
+      draw(map, survey, raster, -1, point, mark ? [mark] : [], preview || motifPreview, mapNav.view);
       if (activeTab === "events" && eventFields.kind.value === "excavate") {
         const path = excavationPath(entry);
         if (path.every(position => position.every(Number.isFinite))) drawPath(path);
       }
       if (activeTab === "masks") {
         overlayMask();
-        if (hover) {
-          const position = frame(map, survey);
+        if (hover && get("mask-tool").value !== "features") {
+          const position = mapNav.transform();
           const context = map.getContext("2d");
+          const center = position.point(...hover), radius = Number(get("mask-radius").value) * position.ppm;
+          context.save();
           context.beginPath();
-          context.arc(...position.point(...hover), Number(get("mask-radius").value) * position.ppm, 0, 2 * Math.PI);
+          context.arc(...center, radius, 0, 2 * Math.PI);
           context.strokeStyle = "#fff3c7";
-          context.lineWidth = 2;
           context.stroke();
+          const hardness = 1 - get("mask-softness").valueAsNumber / 100;
+          if (get("mask-kind").value === "influence" && hardness > 0 && hardness < 1) {
+            context.setLineDash([3,3]);
+            context.beginPath();
+            context.arc(...center, radius * hardness, 0, 2 * Math.PI);
+            context.stroke();
+          }
+          context.restore();
         }
       }
     }
     if (index >= 0) {
       const { elevation, water } = survey;
       const layer = get("layer").value;
+      const plant = survey.plants?.find(p => p.cell === index);
       get("probe").textContent = "X " + whole.format(point[0]) + " m · Z " + whole.format(point[1]) + " m · Altitude "
-        + precision.format(elevation[index]) + " m · Eau " + precision.format(water?.[index] ?? 0) + " m"
+        + precision.format(elevation[index]) + " m"
+        + (activeTab === "masks" ? " · Pente " + precision.format(slopeAtCell(survey, index)) + "°" : "")
+        + " · Eau " + precision.format(water?.[index] ?? 0) + " m"
+        + berthReading(survey.settlements, point)
+        + (survey.cave_water_m3 > 0 ? " · Eau souterraine du projet " + precision.format(survey.cave_water_m3) + " m³" : "")
+        + settlementReading(survey,point,precision)
+        + (plant ? " · " + (plant.species === "tree" ? "Arbre" : "Champignon") + " "
+          + ["jeune", "en croissance", "mature"][plant.stage] + " · Hauteur " + precision.format(plant.height)
+          + " m · Diamètre " + precision.format(plant.radius * 2) + " m" + (plant.joints ? " · "+plant.descending_axes+" axes plongeants · profondeur "+precision.format(plant.root_depth)+" m" : "") : "")
         + (growthLayers[layer] ? " · " + growthLayers[layer].name + " "
-          + (survey[layer]?.[index] ?? 0).toLocaleString("fr", {maximumFractionDigits: 2}) + " m d’épaisseur équivalente" : "");
+          + layerReading(layer, survey[layer]?.[index]) : "");
     }
   }
 
   function drawPath(path) {
-    const transform = frame(map, survey);
+    const transform = mapNav.transform();
     const context = map.getContext("2d");
     context.save();
     context.beginPath();
@@ -598,18 +963,29 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   }
 
   function replace(next, reset = false, scene, confirmedSurvey) {
+    if (reset) {
+      sectionFocus = sectionGeometry = undefined;
+      get("refuge-cut").hidden = true;
+    }
+    stroke = undefined;
+    activeMaskImage = null;
+    clearSection();
+    voxelRequest++;
+    if (reset) {
+      voxelFrame=voxelDisplay=pendingCamera=undefined;
+      setSectionRange(); mapNav.restore(); mapNav.setPan(false); review.reset();
+    }
     project = next;
     validity++;
     validProject = false;
-    clearTimeout(saveTimer);
     if (reset) {
-      undo = [];
-      redo = [];
       selected = null;
+      selectedInfluence = null;
       rawSurvey = undefined;
       survey = undefined;
       raster = undefined;
       currentCycle = -1;
+      historyState = createHistory({ project: next, audition: false });
       const shape = grid(project);
       point = scene?.probe ?? shape.origin.map((value, i) => value + shape.pitch * (i === 0 ? shape.width : shape.height) / 2);
       compareForm.elements.start.value = scene?.compare?.start ?? 0;
@@ -618,19 +994,20 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       map.getContext("2d").clearRect(0, 0, map.width, map.height);
       get("cut").getContext("2d").clearRect(0, 0, get("cut").width, get("cut").height);
       get("probe").textContent = "—";
-      setView("map");
+      setView(scene?.opening_view === "section" ? "section" : "map");
       viewport?.reset();
       orbitSurvey = undefined;
       orbitMesh = undefined;
     }
     syncAll();
+    syncBranches();
+    autosave();
     if (confirmedSurvey) {
       comparison = undefined;
       showSurvey(confirmedSurvey, confirmedSurvey.cycle);
       needsSample = false;
       validProject = true;
       showBudget();
-      autosave();
       refreshActions();
     } else if (mode === "pipeline") {
       invalidateSurvey();
@@ -641,12 +1018,57 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     }
   }
 
-  function commit(next, confirmedSurvey) {
-    if (!confirmedSurvey && next.strokes?.length) retimeStrokes(project, next);
-    undo.push(project);
-    if (undo.length > 40) undo.shift();
-    redo = [];
+  function commit(next, confirmedSurvey, audition = false) {
+    if (!audition && !confirmedSurvey && next.strokes?.length) retimeStrokes(project, next);
+    historyState = commitState(historyState, { project: next, audition }, audition ? "audition" : "");
     replace(next, false, undefined, confirmedSurvey);
+    if (audition && mode === "pipeline") queueSample();
+  }
+
+  function syncBranches() {
+    const select = get("branch-select");
+    if (!select || !historyState) return;
+    const names = listBranches(historyState);
+    select.replaceChildren(...names.map(n => new Option(n, n)));
+    select.value = historyState.activeBranch;
+  }
+
+  function syncOrbitGizmo() {
+    if (!viewport || !["3d", "caves"].includes(activeView)) return;
+    const inf = selectedInfluence && (project?.influences || []).find(i => i.id === selectedInfluence);
+    const ev = inf || findSelected();
+    if (ev && Number.isFinite(ev.x) && Number.isFinite(ev.z) && (ev.radius ?? 0) > 0) {
+      viewport.setGizmo(ev.x, ev.z, ev.radius, true);
+    } else {
+      viewport.setGizmo(0, 0, 0, false);
+    }
+  }
+
+  function syncInfluences() {
+    const list = get("influence-list");
+    const diag = get("influence-diagnostics");
+    if (!list || !project) return;
+    const reports = rawSurvey?.influence_reports || [];
+    renderInfluenceLanes(list, project.influences || [], reports, {
+      selectedId: selectedInfluence,
+      totalCycles: Math.max(1, totalCycles(project)),
+      onSelect(id) {
+        selectedInfluence = id;
+        const found = (project.influences || []).find(i => i.id === id);
+        if (found) populateInfluenceForm(influenceForm, found, selectedCycle());
+        syncInfluences();
+        syncOrbitGizmo();
+        paintSoon();
+      },
+      onToggleMute(id) {
+        commit(toggleInfluenceMute(project, id), undefined, true);
+      },
+      onDelete(id) {
+        if (selectedInfluence === id) selectedInfluence = null;
+        commit(removeInfluence(project, id));
+      },
+    });
+    if (diag) renderDiagnostics(diag, reports);
   }
 
   function syncTerrain() {
@@ -656,6 +1078,10 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     terrainFields.pitch.value = shape.pitch;
     terrainFields.seed.value = project.recipe.variation;
     terrainFields.substrate.value = project.recipe.substrate ?? 0;
+    if (terrainFields.sea_level) {
+      const sl = project.recipe.sea_level;
+      terrainFields.sea_level.value = sl === undefined ? "0" : (sl ?? "");
+    }
     for (const name of ["width", "height", "pitch", "substrate"]) terrainFields[name].disabled = Boolean(project.substrate);
     get("remove-height").hidden = !project.substrate;
     heightFields.pitch.value = shape.pitch;
@@ -681,6 +1107,11 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     labelCycle();
     listEvents();
     eventForm(findSelected());
+    syncInfluences();
+    if (selectedInfluence) {
+      const inf = (project.influences || []).find(i => i.id === selectedInfluence);
+      populateInfluenceForm(influenceForm, inf || null, selectedCycle());
+    }
     activeMaskImage = null;
     refreshActions();
   }
@@ -736,8 +1167,22 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       const detail = document.createElement("small");
       const timing = source === "initial" ? "Climat initial" : end > at ? at + " → " + end : "Cycle " + at;
       detail.textContent = [source === "strokes" ? "Geste" : "", entry.chapter, timing].filter(Boolean).join(" · ");
+      if (entry.muted) {
+        row.classList.add("muted-operation");
+        detail.textContent += " · Désactivé";
+      }
       info.append(" ", detail);
-      row.append(info);
+      const include = document.createElement("input");
+      include.type = "checkbox";
+      include.dataset.muteId = entry.id;
+      include.checked = !entry.muted;
+      include.setAttribute("aria-label", "Inclure " + label + " dans la simulation");
+      include.title = (entry.muted ? "Réactiver " : "Désactiver ") + label + " et recalculer au cycle affiché";
+      include.addEventListener("change", () => {
+        audition(source, index, include.checked);
+        focusMute(entry.id);
+      });
+      row.append(info, include);
       list.append(row);
       if (mode === "step") continue;
       const remove = button("×", () => {
@@ -759,6 +1204,25 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     }
   }
 
+  function focusMute(id) {
+    get("steps").querySelector('[data-mute-id="' + CSS.escape(id) + '"]')?.focus({preventScroll:true});
+  }
+
+  function audition(source, index, included) {
+    const inRecipe = source === "initial" || source === "passes";
+    const timeline = inRecipe ? project.recipe : project;
+    const key = source === "initial" ? "events" : source;
+    const items = [...timeline[key]];
+    const item = items[index];
+    const process = {...(source === "strokes" ? item.process : item)};
+    if (included) delete process.muted;
+    else process.muted = true;
+    items[index] = source === "strokes" ? {...item, process} : process;
+    const updated = {...timeline, [key]:items};
+    selected = item.id;
+    commit(inRecipe ? {...project, recipe:updated} : updated, undefined, true);
+  }
+
   function showBudget() {
     const output = get("event-budget");
     const selectedPass = (project.recipe.passes || []).findIndex(entry => entry.id === selected);
@@ -771,8 +1235,16 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       removed_m3: "Déblais", uplift_m3: "Soulèvement", subsidence_m3: "Affaissement", growth_m3: "Croissance souterraine",
       retained_m3: "Cendres retenues", exported_m3: "Sortie"
     };
-    const values = Object.entries(labels).filter(([key]) => budget[key] > 0)
+    const values = Object.entries(labels).filter(([key]) => budget[key] > 0 &&
+      (key !== "moved_m3" || budget.structures_started == null))
       .map(([key, label]) => label + " " + precision.format(budget[key]) + " m³");
+    values.push(...processFigures(budget));
+    if (budget.local_pitch_m > 0) values.push("Maille locale " + budget.local_pitch_m.toLocaleString("fr", {maximumSignificantDigits: 4}) + " m");
+    if (budget.muted) values.push(budget.cycles ? "Désactivé · " + budget.cycles + (budget.cycles === 1 ? " cycle conservé" : " cycles conservés") : "Désactivé");
+    if (budget.plants_established != null) values.push(whole.format(budget.plants_established) + " nouveaux plants");
+    if (budget.stem_height_gain_m != null) values.push(precision.format(budget.stem_height_gain_m) + " m de pousse cumulée");
+    if (budget.cover_gain_m2 != null) values.push(precision.format(budget.cover_gain_m2) + " m² de couverture gagnés");
+    if (!budget.muted && budget.kind === "beach" && !budget.added_m3) values.push("Aucun dépôt sur ce rivage");
     if (budget.shifted_column_steps != null) values.push(whole.format(budget.shifted_column_steps) + " déplacements d’une colonne d’une maille");
     output.textContent = values.join(" · ");
     output.hidden = !values.length;
@@ -812,6 +1284,11 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       eventFields[name].disabled = !excavation;
       eventFields[name].required = excavation;
     }
+    eventFields.resolution_m.min = excavation ? "0.001" : "1e-45";
+    if (excavation) eventFields.resolution_m.max = "64";
+    else eventFields.resolution_m.removeAttribute("max");
+    eventFields.resolution_m.disabled = isWeather;
+    eventFields.resolution_m.parentElement.hidden = isWeather;
     eventFields.strength.disabled = excavation;
     eventFields.strength.required = !excavation;
     eventFields.strength.max = isWeather ? 5 : 8;
@@ -820,8 +1297,9 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     eventFields.radius.min = isWeather ? 80 : excavation ? 0.5 : globalKinds.has(kind) ? 0 : 40;
     eventFields.radius.max = isWeather ? 640 : 1600;
     eventFields.radius.step = excavation ? "any" : 1;
-    eventFields.bearing.disabled = excavation;
-    eventFields.bearing.required = !excavation;
+    eventFields.bearing.disabled = excavation || !directed(kind);
+    eventFields.bearing.required = !eventFields.bearing.disabled;
+    eventFields.bearing.parentElement.hidden = eventFields.bearing.disabled;
     for (const name of ["x", "z", "radius"]) eventFields[name].required = true;
     get("event-help").textContent = palette[kind][1] + (globalKinds.has(kind) ? " Un rayon de 0 agit sur tout le domaine." : "")
       + (initialWeather ? " Le climat initial s’applique à la formation du substrat." : "");
@@ -830,7 +1308,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   function eventForm(entry) {
     const [x, z] = point.map(Math.round);
     const defaults = { kind: "vent", caption: "", chapter: "", cycles: 12, strength: 3, x, z, radius: 240, bearing: 0,
-      cycle: Math.min(totalCycles(project), Math.max(0, Number(get("playhead").value))), depth: 12, end_x: x + 120, end_z: z };
+      cycle: Math.min(totalCycles(project), Math.max(0, Number(get("playhead").value))), depth: 12, resolution_m: "", end_x: x + 120, end_z: z };
     const merged = { ...defaults, ...entry };
     if (entry?.kind === "excavate") {
       const start = entry.path?.[0] ?? [entry.x ?? x, entry.z ?? z];
@@ -840,6 +1318,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       Object.assign(merged, { x: Math.round(start[0]), z: Math.round(start[1]), end_x: Math.round(end[0]), end_z: Math.round(end[1]), cycles: entry.duration || 1 });
     }
     for (const key of Object.keys(defaults)) eventFields[key].value = merged[key];
+    art.set(merged.kind, merged);
     get("event-submit").textContent = mode === "step" ? "Appliquer au terrain affiché"
       : entry ? "Appliquer les réglages" : "Ajouter à la chronologie";
     eventFieldsForKind();
@@ -852,7 +1331,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     get("place").textContent = placing === "start" ? "Choisir le départ sur la carte" : "Placer sur la carte";
     get("place-end").setAttribute("aria-pressed", String(placing === "end"));
     get("place-end").textContent = placing === "end" ? "Choisir l’arrivée sur la carte" : "Placer l’arrivée sur la carte";
-    if (placing) setView("map");
+    if (placing) {mapNav.setPan(false); setView("map");}
     paintSoon();
   }
 
@@ -907,8 +1386,10 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       const index = row * shape.width + column;
       let next = value;
       if (stroke.kind === "influence") {
-        const falloff = Math.min(1, (radius - distance) / (radius * 0.4));
-        next = value === 0 ? Math.min(values[index], Math.round(255 * (1 - falloff))) : Math.max(values[index], Math.round(255 * falloff));
+        const falloff = stroke.softness ? Math.min(1, (radius - distance) / (radius * stroke.softness)) : 1;
+        const initial = stroke.original[index];
+        const target = Math.round(initial + (value - initial) * stroke.strength * falloff);
+        next = value === 0 ? Math.min(values[index], target) : Math.max(values[index], target);
       }
       if (values[index] === next) continue;
       values[index] = next;
@@ -919,11 +1400,14 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   function startStroke(location, pointer) {
     const shape = grid(project);
     const kind = get("mask-kind").value;
+    if (kind === "influence" && (!get("mask-strength").reportValidity() || !get("mask-softness").reportValidity())) return;
     const erase = get("mask-tool").value === "erase";
     const existing = project.masks[kind];
     const values = existing ? bytes(existing) : new Uint8Array(shape.width * shape.height).fill(kind === "influence" ? 255 : 0);
     const value = kind === "protection" ? (erase ? 0 : 255) : (erase ? 255 : 0);
-    stroke = { shape, kind, value, values, previous: location, radius: Number(get("mask-radius").value), pointer, changed: false };
+    stroke = { shape, kind, value, values, original: kind === "influence" ? values.slice() : null,
+      strength: get("mask-strength").valueAsNumber / 100, softness: get("mask-softness").valueAsNumber / 100,
+      previous: location, radius: Number(get("mask-radius").value), pointer, changed: false };
     brushAt(location);
   }
 
@@ -944,20 +1428,27 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     paintSoon();
   }
 
-  function locationOnMap(event) {
-    const bounds = map.getBoundingClientRect();
-    return frame(map, survey).world(event.clientX - bounds.left, event.clientY - bounds.top);
+  function setScene(id) {
+    currentScene = id;
+    get("reset-scene").disabled = !id;
+    const url = new URL(location.href);
+    url.searchParams.set("project", id || "");
+    history.replaceState(null, "", url);
   }
 
-  async function loadScene(id) {
+  async function loadScene(id, draft) {
     const token = ++operationToken;
     const list = loadScenes();
-    const response = await fetch("/api/v2/scenes/" + encodeURIComponent(id)).then(successful);
-    const document = await response.json();
+    let document = draft;
+    if (document === undefined) document = await recover(id).catch(() => undefined);
+    if (!document) {
+      const response = await fetch("/api/v2/scenes/" + encodeURIComponent(id)).then(successful);
+      document = (await response.json()).project;
+    }
     await list;
     if (token !== operationToken) return;
-    const next = normalize(document.project ?? document);
-    currentScene = id;
+    const next = normalize(document);
+    setScene(id);
     replace(next, true, scenes.get(id));
     for (const control of get("scene-list").querySelectorAll("[data-scene]")) {
       control.setAttribute("aria-pressed", String(control.dataset.scene === id));
@@ -1026,7 +1517,34 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       const description = document.createElement("small");
       description.textContent = scene.description ?? "";
       card.append(description);
+      if (scene.study) {
+        const {concept, panel, gestures, question} = scene.study;
+        const painting = document.createElement("span");
+        painting.className = "region-painting";
+        painting.style.backgroundImage = `url("${concept}")`;
+        if (panel !== null) {
+          painting.style.backgroundSize = "200% 200%";
+          painting.style.backgroundPosition = `${panel % 2 * 100}% ${Math.floor(panel / 2) * 100}%`;
+        }
+        card.prepend(painting);
+        const scope = document.createElement("small");
+        scope.textContent = `Concept cible · ${gestures} gestes. ${question}`;
+        card.append(scope);
+      }
       list.append(card);
+      if (scene.study?.pending.length) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Objectifs à réaliser · " + scene.title;
+        const outcomes = document.createElement("ul");
+        for (const [, criterion] of scene.study.pending) {
+          const item = document.createElement("li");
+          item.textContent = criterion;
+          outcomes.append(item);
+        }
+        details.append(summary, outcomes);
+        list.append(details);
+      }
     }
   }
 
@@ -1050,12 +1568,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     if (file.name.toLowerCase().endsWith(".json")) {
       if (file.size > 8 * 1024 * 1024) throw Error("Fichier JSON trop volumineux.");
       const input = JSON.parse(await file.text());
-      if (input?.format === "terrain-motif") {
-        const composed = await jsonPost("/api/v1/compose", { motif: input });
-        document = fromRecipe(await composed.json());
-      } else if (input?.format === format) {
-        document = input;
-      } else if (input?.format === "terrain-passes" && Array.isArray(input.passes)) {
+      if (input?.format === "terrain-passes" && Array.isArray(input.passes)) {
         if (token !== operationToken) return;
         if (version !== validity || mode !== originalMode || currentCycle !== startCycle) {
           throw Error("Le terrain a changé pendant l’importation. Réessayez.");
@@ -1071,19 +1584,14 @@ export function mountProjectStudio({ legacyRecipe, download }) {
           appendPasses(input.passes);
         }
         return;
-      } else if (input?.recipe?.model || input?.model) {
-        document = fromRecipe(input.recipe ?? input);
-      } else {
-        throw Error("Ce fichier ne contient ni projet, ni recette, ni motif de terrain.");
       }
-    } else {
-      const response = await fetch("/api/v2/project/open", { method: "POST", body: file }).then(successful);
-      const data = await response.json();
-      document = data.project ?? data;
     }
+    const response = await fetch("/api/v2/project/open", { method: "POST", body: file }).then(successful);
+    document = (await response.json()).project;
     if (token !== operationToken) return;
-    currentScene = undefined;
-    replace(normalize(document), true);
+    const next = normalize(document);
+    setScene();
+    replace(next, true);
   }
 
   function appendPasses(additions) {
@@ -1092,31 +1600,29 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     const added = additions.map(pass => ({ ...pass, id: identifier() }));
     const passes = [...project.recipe.passes, ...added];
     const next = { ...project, recipe: { ...project.recipe, passes } };
-    if (passes.length > 20 || totalCycles(next) > 128) {
-      throw Error("Le projet accepte jusqu’à 20 passes et 128 cycles.");
+    if (passes.length > 64 || totalCycles(next) > 512) {
+      throw Error("Le projet accepte jusqu’à 64 passes et 512 cycles.");
     }
     selected = added[0].id;
     commit(next);
   }
 
-  async function toggle(show) {
-    active = show;
-    workspace.hidden = !show;
-    get("files").hidden = !show;
-    document.getElementById("legacy-workspace").hidden = show;
-    document.getElementById("legacy-files").hidden = show;
-    get("toggle").textContent = show ? "Atelier classique" : "Projets";
-    get("toggle").setAttribute("aria-pressed", String(show));
-    if (!show) {
-      clearTimeout(sampleTimer);
-      cancel(renderJob);
-      renderJob = undefined;
-      return;
-    }
+  async function toggle(show = true) {
+    active = Boolean(show);
+    workspace.hidden = !active;
+    get("files").hidden = !active;
+    if (!active) return;
     if (project) {
+      setScene(currentScene);
       if (needsSample && mode === "step") queueSample();
       paintSoon();
       refreshActions();
+      return;
+    }
+    const route = new URLSearchParams(location.search);
+    const requestedScene = route.get("project");
+    if (requestedScene) {
+      await loadScene(requestedScene);
       return;
     }
     let recovered;
@@ -1126,20 +1632,15 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       // The workbench still supports manual project files in private browsing.
     }
     if (!active || project) return;
-    const route = new URLSearchParams(location.search);
-    const requestedScene = route.get("project");
-    if (requestedScene) {
-      try {
-        await loadScene(requestedScene);
-        return;
-      } catch (error) {
-        message(error.message);
-      }
-    }
+    setScene();
     replace(normalize(recovered ?? fromRecipe(route.has("project") ? undefined : legacyRecipe())), true);
   }
 
-  get("toggle").onclick = () => toggle(!active).catch(error => message(error.message));
+  get("reset-scene").onclick = () => {
+    if (currentScene && confirm("Remplacer les modifications de cette scène par sa version d’origine ?")) {
+      loadScene(currentScene, null).catch(error => message(error.message));
+    }
+  };
   get("mode-step").onclick = () => project && switchMode("step");
   get("mode-pipeline").onclick = () => project && switchMode("pipeline");
   get("run-pipeline").onclick = () => {
@@ -1153,7 +1654,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   get("brush").onclick = () => setBrush(!brushArmed);
   get("blank").onclick = () => {
     operationToken++;
-    currentScene = undefined;
+    setScene();
     replace(normalize(fromRecipe()), true);
     selectTab("events");
   };
@@ -1168,7 +1669,6 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     const response = await jsonPost("/api/v2/project/save", { project: snapshot });
     download(await response.blob(), slug(snapshot.recipe.title) + ".iwg");
     if (snapshot === project) {
-      autosave();
       message("Projet enregistré.");
     }
   });
@@ -1176,8 +1676,10 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     const job = {};
     exportJob = job;
     refreshActions();
-    const payload = renderBody("export", { start: compareForm.elements.start.valueAsNumber || 0 });
-    const name = slug(payload.project.recipe.title) + "-dcc.zip";
+    const geometry = get("export-geometry").value;
+    const payload = renderBody("export", { start: compareForm.elements.start.valueAsNumber || 0, geometry });
+    const frameName = payload.cycles < 0 ? "final" : "cycle-" + selectedCycle();
+    const name = slug(payload.project.recipe.title) + "-" + frameName + "-dcc.zip";
     message("Fabrication du paquet DCC…");
     try {
       const response = await runJob(job, payload, value => {
@@ -1189,7 +1691,6 @@ export function mountProjectStudio({ legacyRecipe, download }) {
       download(file, name);
       if (payload.project === project) {
         validProject = true;
-        autosave();
       }
       message("Paquet DCC exporté.");
     } catch (error) {
@@ -1206,20 +1707,108 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     message("Calcul annulé. Le dernier aperçu reste affiché.");
     refreshActions();
   };
+  function applyRestored(restored, auditionFlag) {
+    if (!restored) return;
+    const focusedMute = document.activeElement?.dataset.muteId;
+    const view = { ...(auditionFlag ? project.view : restored.project.view) };
+    if (project.view.bookmarks) view.bookmarks = project.view.bookmarks;
+    else delete view.bookmarks;
+    replace({ ...restored.project, view });
+    if (focusedMute) focusMute(focusedMute);
+    if (auditionFlag && mode === "pipeline") queueSample();
+  }
   get("undo").onclick = () => {
-    if (!undo.length) return;
-    redo.push(project);
-    replace(undo.pop());
+    const activeBr = historyState && currentBranch(historyState);
+    if (!activeBr?.entries.length) return;
+    const wasAudition = Boolean(activeBr.current?.audition);
+    const { history, restored } = undoState(historyState);
+    historyState = history;
+    applyRestored(restored, wasAudition);
   };
   get("redo").onclick = () => {
-    if (!redo.length) return;
-    undo.push(project);
-    replace(redo.pop());
+    const activeBr = historyState && currentBranch(historyState);
+    if (!activeBr?.redo.length) return;
+    const { history, restored } = redoState(historyState);
+    historyState = history;
+    applyRestored(restored, Boolean(restored?.audition));
   };
-  workspace.addEventListener("keydown", event => {
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.target.matches("input,textarea,select") || event.key.toLowerCase() !== "z") return;
+  get("branch-new").onclick = () => {
+    if (!historyState) return;
+    const idx = listBranches(historyState).length + 1;
+    const name = prompt("Nom de la branche d’historique :", "variante-" + idx);
+    if (!name || !name.trim()) return;
+    try {
+      historyState = createBranch(historyState, name.trim());
+      syncBranches();
+    } catch (err) {
+      message(err.message);
+    }
+  };
+  get("branch-select").onchange = e => {
+    if (!historyState) return;
+    try {
+      const { history, restored } = switchBranch(historyState, e.target.value);
+      historyState = history;
+      applyRestored(restored, false);
+    } catch (err) {
+      message(err.message);
+    }
+  };
+  get("influence-new").onclick = () => {
+    selectedInfluence = null;
+    populateInfluenceForm(influenceForm, null, selectedCycle());
+    syncInfluences();
+    syncOrbitGizmo();
+  };
+  get("influence-clear").onclick = () => {
+    selectedInfluence = null;
+    populateInfluenceForm(influenceForm, null, selectedCycle());
+    syncInfluences();
+    syncOrbitGizmo();
+  };
+  influenceForm.onsubmit = e => {
+    e.preventDefault();
+    try {
+      const spec = readInfluenceForm(influenceForm, identifier);
+      selectedInfluence = spec.id;
+      const next = upsertInfluence({ ...project, revision: 2 }, spec);
+      commit(next);
+    } catch (err) {
+      message(err.message);
+    }
+  };
+  let orbitPointerDown = null;
+  get("orbit").addEventListener("pointerdown", e => {
+    orbitPointerDown = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  });
+  get("orbit").addEventListener("pointerup", e => {
+    if (!orbitPointerDown || e.button !== 0 || !viewport) return;
+    const moved = Math.hypot(e.clientX - orbitPointerDown.x, e.clientY - orbitPointerDown.y);
+    orbitPointerDown = null;
+    if (moved > 5) return;
+    const hit = viewport.pick(e.clientX, e.clientY);
+    if (hit) {
+      setPoint([hit.worldX, hit.worldZ]);
+      if (selectedInfluence && activeTab === "influences") {
+        influenceForm.elements.x.value = Math.round(hit.worldX);
+        influenceForm.elements.z.value = Math.round(hit.worldZ);
+        syncOrbitGizmo();
+      }
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (!active || !(event.metaKey || event.ctrlKey) || event.altKey || document.querySelector("dialog[open]")) return;
+    const key = event.key.toLowerCase();
+    if (key === "s" && !event.shiftKey) {
+      event.preventDefault();
+      if (event.target === get("name")) get("name").blur();
+      get("save").click();
+      return;
+    }
+    if (!workspace.contains(event.target) || event.target.matches("input:not([data-mute-id]),textarea,select,[contenteditable=true]")
+      || (key !== "z" && key !== "y")) return;
     event.preventDefault();
-    get(event.shiftKey ? "redo" : "undo").click();
+    get(key === "y" || event.shiftKey ? "redo" : "undo").click();
   });
   get("name").onchange = () => {
     const title = get("name").value.trim() || "Projet sans titre";
@@ -1227,6 +1816,15 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   };
   for (const control of workspace.querySelectorAll("[data-project-tab]")) control.onclick = () => selectTab(control.dataset.projectTab);
   for (const control of workspace.querySelectorAll("[data-project-view]")) control.onclick = () => setView(control.dataset.projectView);
+  function frameBrush() {
+    if (!survey) return;
+    const entry = findSelected();
+    const location = entry?.path?.[0] ?? [entry?.x,entry?.z];
+    const center = location.every(Number.isFinite) ? location : point;
+    if (activeView === "map") mapNav.focus(center, entry?.radius || 12*survey.pitch);
+    else if (orbitSurvey === rawSurvey) viewport?.frameCell(cell(survey,center), entry?.radius || 22*survey.pitch, entry?.form==="refuge");
+  }
+  get("frame-brush").onclick = frameBrush;
 
   get("new-event").onclick = () => {
     selected = null;
@@ -1300,6 +1898,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     }
   };
   eventFields.kind.onchange = () => {
+    art.set(eventFields.kind.value);
     eventFieldsForKind();
     if (eventFields.strength.valueAsNumber > Number(eventFields.strength.max)) eventFields.strength.value = eventFields.strength.max;
     if (weatherKinds.has(eventFields.kind.value)) eventFields.strength.value = Math.max(1, Math.round(eventFields.strength.valueAsNumber));
@@ -1318,9 +1917,10 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     if (weatherKinds.has(kind)) return { ...base, ...placement, strength: field("strength") };
     if (kind === "excavate") {
       return { ...base, duration: field("cycles"), depth: field("depth"),
+        ...(eventFields.resolution_m.value && {resolution_m:field("resolution_m")}),
         radius: placement.radius, path: excavationPath(findSelected()) };
     }
-    return { ...base, ...placement, cycles: field("cycles"), strength: field("strength") };
+    return { ...base, ...placement, ...art.values(), ...(eventFields.resolution_m.value && {resolution_m:field("resolution_m")}), cycles: field("cycles"), strength: field("strength") };
   }
 
   function applyStep(location) {
@@ -1389,6 +1989,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     }
     const next = structuredClone(project);
     const process = processFromForm();
+    if (findSelected()?.muted) process.muted = true;
     const editedStamp = next.strokes.find(stamp => stamp.id === selected);
     if (editedStamp) {
       editedStamp.process = process;
@@ -1416,8 +2017,8 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     } else {
       target[index] = entry;
     }
-    if ((next.recipe.passes?.length ?? 0) > 20 || next.events.length > 32 || totalCycles(next) > 128) {
-      message("Le projet accepte jusqu’à 20 passes, 32 événements datés et 128 cycles.");
+    if ((next.recipe.passes?.length ?? 0) > 64 || next.events.length > 128 || totalCycles(next) > 512) {
+      message("Le projet accepte jusqu’à 64 passes, 128 événements datés et 512 cycles.");
       return;
     }
     selected = entry.id;
@@ -1429,11 +2030,14 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     e.preventDefault();
     const shape = grid(project);
     const next = structuredClone(project);
-    const { width, height, pitch, seed, substrate } = terrainFields;
+    const { width, height, pitch, seed, substrate, sea_level } = terrainFields;
     if (!next.substrate) {
       Object.assign(next.recipe, { width: width.valueAsNumber, height: height.valueAsNumber, pitch: pitch.valueAsNumber, substrate: Number(substrate.value) });
       const newShape = grid(next);
       if (["width", "height", "pitch"].some(key => shape[key] !== newShape[key])) next.masks = {};
+    }
+    if (sea_level) {
+      next.recipe.sea_level = sea_level.value === "" ? null : sea_level.valueAsNumber;
     }
     next.recipe.variation = seed.valueAsNumber;
     commit(next);
@@ -1484,16 +2088,36 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     commit(next);
   };
 
-  get("mask-kind").onchange = () => {
-    activeMaskImage = null;
-    get("stroke-help").textContent = get("mask-kind").value === "influence"
-      ? "Le pinceau atténue les processus. La gomme rétablit leur intensité."
-      : "Tracez sur la carte pour protéger le terrain.";
+  get("mask-kind").onchange = get("mask-tool").onchange = () => {
+    endStroke(false);
+    if (get("mask-tool").value === "features") setView("map");
+    syncMasks();
     paintSoon();
   };
   get("mask-radius").oninput = () => {
     get("mask-radius-label").textContent = get("mask-radius").value + " m";
     paintSoon();
+  };
+  get("mask-import").onsubmit = e => {
+    e.preventDefault();
+    const input = e.currentTarget.elements.file, file = input.files[0];
+    if (!file || busyWithFile) return;
+    const kind = get("mask-kind").value, version = validity, token = ++operationToken;
+    const { width, height } = grid(project);
+    fileAction(async () => {
+      const search = new URLSearchParams({ filename: file.name, width, height });
+      const response = await fetch("/api/v2/mask?" + search, { method: "POST", body: file }).then(successful);
+      const { mask } = await response.json();
+      if (token !== operationToken) return;
+      if (version !== validity || kind !== get("mask-kind").value) {
+        throw Error("Le projet ou le masque sélectionné a changé pendant l’importation. Réessayez.");
+      }
+      get("mask-tool").value = "paint";
+      if (project.masks?.[kind] !== mask) commit({ ...project, masks: { ...project.masks, [kind]: mask } });
+      else { syncMasks(); paintSoon(); }
+      input.value = "";
+      message("Masque importé · " + file.name);
+    });
   };
   get("mask-clear").onclick = () => {
     const kind = get("mask-kind").value;
@@ -1505,13 +2129,13 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   };
   map.addEventListener("pointerdown", e => {
     if (!survey || !e.isPrimary || e.button !== 0) return;
-    const location = locationOnMap(e);
+    const location = mapNav.world(e);
     if (cell(grid(project), location) < 0) return;
     if (mode === "step" && brushArmed && activeTab === "events") {
       applyStep(location);
       return;
     }
-    if (activeTab !== "masks") {
+    if (activeTab !== "masks" || get("mask-tool").value === "features") {
       setPoint(location);
       return;
     }
@@ -1522,7 +2146,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
   });
   map.addEventListener("pointermove", e => {
     if (!survey || !(activeTab === "masks" || activeTab === "events" && brushArmed) || !e.isPrimary) return;
-    hover = locationOnMap(e);
+    hover = mapNav.world(e);
     if (stroke?.pointer === e.pointerId) continueStroke(hover);
     paintSoon();
   });
@@ -1540,7 +2164,7 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     if (!survey) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      if (activeTab === "masks") {
+      if (activeTab === "masks" && get("mask-tool").value !== "features") {
         startStroke(point, null);
         endStroke(true);
       } else if (mode === "step" && brushArmed && activeTab === "events") {
@@ -1589,7 +2213,6 @@ export function mountProjectStudio({ legacyRecipe, download }) {
         needsSample = false;
         showBudget();
         validProject = true;
-        autosave();
       }
       comparison = report;
       setView("map");
@@ -1605,5 +2228,9 @@ export function mountProjectStudio({ legacyRecipe, download }) {
     }
   };
   new ResizeObserver(paintSoon).observe(map);
-  if (new URLSearchParams(location.search).has("project")) toggle(true).catch(error => message(error.message));
+  toggle(true).catch(error => message(error.message));
+}
+
+if (typeof document !== "undefined" && document.getElementById("project-workspace")) {
+  mountProjectStudio();
 }
