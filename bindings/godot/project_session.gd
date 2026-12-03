@@ -14,6 +14,21 @@ func set_sea_level(level) -> void:
 	var recipe: Dictionary = document.get_or_add("recipe", {})
 	recipe["sea_level"] = level
 
+func set_floor(floor_m: float) -> void:
+	document["floor"] = floor_m
+
+func set_total_cycles(cycles: int) -> void:
+	document["total_cycles"] = clampi(cycles, 0, 512)
+
+func apply_rig(rig: Dictionary) -> void:
+	document["revision"] = 2
+	var recipe: Dictionary = document.get_or_add("recipe", {})
+	if rig.has("model"): recipe["model"] = rig["model"]
+	if rig.has("substrate"): recipe["substrate"] = rig["substrate"]
+	if rig.has("sea_level"): recipe["sea_level"] = rig["sea_level"]
+	if rig.has("total_cycles"): document["total_cycles"] = rig["total_cycles"]
+	document["influences"] = rig.get("influences", []).duplicate(true)
+
 func upsert_influence(influence: Dictionary) -> void:
 	var items: Array = document.get_or_add("influences", [])
 	var target_id: String = str(influence.get("id", ""))
