@@ -6,6 +6,80 @@ from .contact_mesh import clip_polygon
 
 
 MINERAL_COLORS = {"amethyst": (.65,.39,.77), "quartz": (.78,.85,.87)}
+PROP_COLORS = {"boulder": (.42,.40,.38), "deadwood": (.36,.27,.19), "reed": (.44,.52,.26), "outcrop": (.34,.35,.37)}
+
+
+def prop_features(survey, check_cancel=lambda: None):
+    rows = survey.get("props") or ()
+    if not rows:
+        return
+    for record in rows:
+        check_cancel()
+        kind = record.get("kind", "boulder")
+        if kind not in PROP_COLORS:
+            continue
+        x, y, z = float(record["x"]), float(record["y"]), float(record["z"])
+        r = max(0.2, float(record.get("radius_m", 1.0)))
+        h = max(0.2, float(record.get("height_m", 1.0)))
+        ang = np.radians(float(record.get("bearing", 0.0)))
+        ca, sa = np.cos(ang), np.sin(ang)
+        color = PROP_COLORS[kind]
+        tris = []
+
+        def add_quad(a, b, c, d):
+            tris.extend(((a, b, c), (a, c, d)))
+
+        def rot(pt):
+            return (pt[0] * ca - pt[2] * sa, pt[1], pt[0] * sa + pt[2] * ca)
+
+        if kind == "deadwood":
+            hw, hl, hh = r * 0.22, r, h
+            corners = [(-hw, -0.05, -hl), (hw, -0.05, -hl), (hw, -0.05, hl), (-hw, -0.05, hl),
+                       (-hw * 0.75, hh, -hl), (hw * 0.75, hh, -hl), (hw * 0.75, hh, hl), (-hw * 0.75, hh, hl)]
+            p = [rot(v) for v in corners]
+            add_quad(p[4], p[5], p[6], p[7])
+            add_quad(p[0], p[1], p[5], p[4])
+            add_quad(p[1], p[2], p[6], p[5])
+            add_quad(p[2], p[3], p[7], p[6])
+            add_quad(p[3], p[0], p[4], p[7])
+        elif kind == "reed":
+            for k in range(4):
+                theta = k * np.pi * 0.5 + 0.3
+                ox, oz = r * 0.35 * np.cos(theta), r * 0.35 * np.sin(theta)
+                tx, tz = r * 0.45 * np.cos(theta), r * 0.45 * np.sin(theta)
+                bw = r * 0.14
+                a = rot((ox - bw, -0.05, oz))
+                b = rot((ox + bw, -0.05, oz))
+                apex = rot((tx, h, tz))
+                tris.append((a, b, apex))
+                tris.append((b, a, apex))
+        else:
+            # Boulder / outcrop prism capped asymmetrically.
+            sides = 5 if kind == "boulder" else 4
+            ring = []
+            top_ring = []
+            for k in range(sides):
+                t = k * 2 * np.pi / sides
+                rad = r * (0.85 if kind == "boulder" else (1.1 if k % 2 == 0 else 0.7))
+                ring.append(rot((rad * np.cos(t), -0.1, rad * np.sin(t))))
+                top_ring.append(rot((rad * 0.58 * np.cos(t + 0.15), h * (0.92 if k % 2 == 0 else 1.05), rad * 0.58 * np.sin(t + 0.15))))
+            peak = rot((0.0, h * 1.12, 0.0))
+            for k in range(sides):
+                nxt = (k + 1) % sides
+                add_quad(ring[k], ring[nxt], top_ring[nxt], top_ring[k])
+                tris.append((top_ring[k], top_ring[nxt], peak))
+
+        pts = np.asarray(tris, dtype=np.float64)
+        normals = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        good = lengths > 1e-10
+        if not good.any():
+            continue
+        vertices = np.empty((int(good.sum()), 3, 9), "<f4")
+        vertices[:, :, :3] = pts[good]
+        vertices[:, :, 3:6] = (normals[good] / lengths[good, None])[:, None, :]
+        vertices[:, :, 6:] = color
+        yield record, (x, y, z), vertices.reshape(-1, 9)
 
 
 def mineral_features(survey, check_cancel=lambda: None):
@@ -53,7 +127,7 @@ def _clip_footprint(vertices,bounds):
 def surface_vertices(survey, origin, bounds=None, max_vertices=None, ground_mode="orbit"):
     pieces=[]
     total=0
-    features=(settlement_mesh.features(survey,ground_mode=ground_mode),mineral_features(survey))
+    features=(settlement_mesh.features(survey,ground_mode=ground_mode),mineral_features(survey),prop_features(survey))
     for group in features:
         for _,translation,vertices in group:
             vertices[:,:3] += np.subtract(translation,origin)
@@ -75,7 +149,8 @@ def browser_mesh(survey):
         data=survey.get("settlements") or {}
         routes,structures=data.get("routes",()),data.get("structures",())
         triangles=(survey.get("minerals") or {}).get("triangles",())
-        if (len(structures)>4096 or len(triangles)>100000 or len(routes)>4096
+        props=survey.get("props") or ()
+        if (len(structures)>4096 or len(triangles)>100000 or len(routes)>4096 or len(props)>4096
                 or sum(len(record["points"]) for record in routes)>32768):
             raise ValueError("Surface geometry request exceeds the interactive feature budget")
         center=(ox+width*pitch/2,0,oz+height*pitch/2)

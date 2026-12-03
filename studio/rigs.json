@@ -1,0 +1,81 @@
+[
+  {
+    "id": "alpine-watershed",
+    "title": "Bassin versant alpin",
+    "description": "Neige d’altitude orientée par l’ensoleillement, glacier de vallée, sources pérennes et drainage ouvert.",
+    "substrate": 0,
+    "model": "massif",
+    "sea_level": null,
+    "total_cycles": 32,
+    "influences": [
+      {"id": "alpine-oro", "kind": "orographic_rain", "start_tick": 0, "end_tick": 24, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 1600, "strength": 2.0, "bearing": 65, "bias": 0.4},
+      {"id": "alpine-snow", "kind": "snow", "start_tick": 0, "end_tick": 32, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 0, "strength": 1.6, "bearing": 0, "snowline_m": 150},
+      {"id": "alpine-glacier", "kind": "glacier", "start_tick": 4, "end_tick": 28, "cadence": 2, "priority": 1.0, "x": -120, "z": -120, "radius": 900, "strength": 1.5, "bearing": 0, "snowline_m": 150},
+      {"id": "alpine-spring", "kind": "spring", "start_tick": 4, "end_tick": 32, "cadence": 1, "priority": 1.0, "x": -80, "z": -40, "radius": 240, "strength": 1.6, "bearing": 0, "evaporation": 0.08},
+      {"id": "alpine-drain", "kind": "drain", "start_tick": 0, "end_tick": 32, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 0, "strength": 1.0, "bearing": 0, "evaporation": 0.06}
+    ]
+  },
+  {
+    "id": "storm-coast",
+    "title": "Côte battue par la houle",
+    "description": "Dérive littorale, onde de tempête, dunes migratrices et stabilisation herbacée en arrière-plage.",
+    "substrate": 1,
+    "model": "workbench",
+    "sea_level": 0.0,
+    "total_cycles": 28,
+    "influences": [
+      {"id": "coast-beach", "kind": "beach", "start_tick": 0, "end_tick": 8, "cadence": 1, "priority": 1.0, "x": 0, "z": 40, "radius": 380, "strength": 2.5, "bearing": 180},
+      {"id": "coast-drift", "kind": "coastal_drift", "start_tick": 4, "end_tick": 24, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 550, "strength": 1.8, "bearing": 90},
+      {"id": "coast-surge", "kind": "storm_surge", "start_tick": 8, "end_tick": 20, "cadence": 2, "priority": 0.9, "x": 0, "z": 0, "radius": 520, "strength": 1.6, "bearing": 15},
+      {"id": "coast-dune", "kind": "dune", "start_tick": 10, "end_tick": 28, "cadence": 1, "priority": 1.0, "x": 0, "z": -60, "radius": 480, "strength": 1.8, "bearing": 20},
+      {"id": "coast-reeds", "kind": "scatter", "start_tick": 20, "end_tick": 28, "cadence": 4, "priority": 1.0, "x": 0, "z": 0, "radius": 550, "strength": 1.5, "bearing": 0, "prop_kind": "reed"}
+    ]
+  },
+  {
+    "id": "wildfire-recovery",
+    "title": "Incendie et reconquête forestière",
+    "description": "Boisement initial suivi d’un feu poussé par le vent puis d’une succession forestière et de bois mort.",
+    "substrate": 2,
+    "model": "workbench",
+    "sea_level": 0.0,
+    "total_cycles": 36,
+    "influences": [
+      {"id": "wf-forest", "kind": "forest", "start_tick": 0, "end_tick": 10, "cadence": 1, "priority": 1.0, "x": -120, "z": 0, "radius": 420, "strength": 3.0, "bearing": 45},
+      {"id": "wf-herbs", "kind": "herbs", "start_tick": 2, "end_tick": 12, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 520, "strength": 2.5, "bearing": 0, "flowering": true},
+      {"id": "wf-fire", "kind": "wildfire", "start_tick": 14, "end_tick": 18, "cadence": 1, "priority": 1.0, "x": -140, "z": 20, "radius": 240, "strength": 2.5, "bearing": 70},
+      {"id": "wf-regrowth", "kind": "succession", "start_tick": 20, "end_tick": 36, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 600, "strength": 2.5, "bearing": 65},
+      {"id": "wf-deadwood", "kind": "scatter", "start_tick": 19, "end_tick": 36, "cadence": 4, "priority": 1.0, "x": 0, "z": 0, "radius": 550, "strength": 1.5, "bearing": 0, "prop_kind": "deadwood"}
+    ]
+  },
+  {
+    "id": "stratified-canyon",
+    "title": "Corniche stratifiée et éboulis",
+    "description": "Altération différentielle sous chapeau basaltique sur plateau stratifié, fatigue sismique et blocs en pied de versant.",
+    "substrate": 4,
+    "model": "workbench",
+    "sea_level": null,
+    "total_cycles": 24,
+    "influences": [
+      {"id": "canyon-quake", "kind": "seismic_fatigue", "start_tick": 0, "end_tick": 6, "cadence": 2, "priority": 1.0, "x": 80, "z": 0, "radius": 380, "strength": 2.2, "bearing": 0},
+      {"id": "canyon-weather", "kind": "weather", "start_tick": 0, "end_tick": 24, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 720, "strength": 2.2, "bearing": 0, "field_mask": {"field": "slope", "min": 14, "feather": 4, "invert": false, "frozen": false}},
+      {"id": "canyon-talus", "kind": "talus", "start_tick": 4, "end_tick": 24, "cadence": 1, "priority": 1.0, "x": 0, "z": 0, "radius": 0, "strength": 1.8, "bearing": 0},
+      {"id": "canyon-boulders", "kind": "scatter", "start_tick": 12, "end_tick": 24, "cadence": 4, "priority": 1.0, "x": 0, "z": 0, "radius": 720, "strength": 1.6, "bearing": 0, "prop_kind": "boulder"}
+    ]
+  },
+  {
+    "id": "river-town-lifecycle",
+    "title": "Bourg fluvial, barrage et enceinte",
+    "description": "Deux rives reliées, un barrage d’étiage, une muraille de protection et des parcelles irriguées.",
+    "substrate": 2,
+    "model": "workbench",
+    "sea_level": 0.0,
+    "total_cycles": 32,
+    "influences": [
+      {"id": "rt-spring", "kind": "spring", "start_tick": 0, "end_tick": 32, "cadence": 2, "priority": 1.0, "x": 0, "z": -300, "radius": 180, "strength": 1.4, "bearing": 180, "evaporation": 0.08},
+      {"id": "rt-dam", "kind": "dam", "start_tick": 2, "end_tick": 10, "cadence": 1, "priority": 1.0, "x": 0, "z": -160, "radius": 110, "strength": 2.2, "bearing": 180, "height_m": 6.0},
+      {"id": "rt-town", "kind": "town", "start_tick": 4, "end_tick": 28, "cadence": 1, "priority": 1.0, "x": -180, "z": 60, "radius": 220, "strength": 2.5, "bearing": 90},
+      {"id": "rt-wall", "kind": "wall", "start_tick": 14, "end_tick": 20, "cadence": 2, "priority": 1.0, "x": -180, "z": 60, "radius": 140, "strength": 2.0, "bearing": 0, "height_m": 4.5},
+      {"id": "rt-farm", "kind": "farm", "start_tick": 12, "end_tick": 32, "cadence": 1, "priority": 1.0, "x": 190, "z": 80, "radius": 210, "strength": 2.5, "bearing": 20}
+    ]
+  }
+]

@@ -48,13 +48,19 @@ def serve(host):
 
     @server.tool()
     def worldgen_influences_catalog() -> dict:
-        """Describe concurrent Markovian influence scheduling, derived field masks, and coupled physics processes."""
+        """Describe concurrent Markovian influence scheduling, derived field masks, coupled physics processes, and rigs."""
+        from .art import RIGS, SUBSTRATES
         return {
             "derived_fields": [
                 "elevation", "slope", "water_depth", "moisture", "habitat",
                 "canopy_shade", "soil_thickness", "lava_thickness", "regolith",
+                "insolation", "snow_depth", "wetness",
             ],
-            "coupled_kinds": ["orographic_rain", "coastal_drift", "rock_collapse", "rain", "ash", "excavate"],
+            "coupled_kinds": [
+                "orographic_rain", "coastal_drift", "rock_collapse", "rain", "ash", "excavate",
+                "spring", "drain", "dam", "weather", "snow", "glacier",
+                "wildfire", "storm_surge", "seismic_fatigue", "quarry", "wall", "scatter",
+            ],
             "schedule_fields": {
                 "start_tick": "Inclusive cycle start (0..512)",
                 "end_tick": "Exclusive cycle end (start_tick..512)",
@@ -62,7 +68,12 @@ def serve(host):
                 "phase_order": "Intra-tick execution priority (lower runs first; defaults by physical regime)",
                 "priority": "Spatial blending weight 0.0..1.0",
                 "field_mask": "{field, min?, max?, feather?, invert?, frozen?}",
+                "evaporation": "Water evaporation fraction (0.0..1.0) for spring/drain",
+                "snowline_m": "Elevation snowline datum (metres) for snow/glacier",
+                "prop_kind": "auto | boulder | deadwood | reed | outcrop for scatter",
             },
+            "substrates": {str(i): label for i, label in enumerate(SUBSTRATES)},
+            "rigs": RIGS,
             "sea_level": "Set recipe.sea_level to null for inland/dry basins or float metres (default 0.0).",
         }
 

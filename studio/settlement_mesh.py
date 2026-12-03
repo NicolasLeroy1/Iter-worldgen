@@ -323,6 +323,18 @@ def _tower(mesh,w,l,h,stage,damage,seed,ground):
             mesh.box(SHADE,-w*.07,height*.46,z-.025,w*.07,height*.65,z+.025)
 
 
+def _wall(mesh,w,l,h,damage,seed,ground):
+    _footing(mesh,ground,w,l,.4)
+    crest=h*(1-.5*damage)
+    mesh.box(STONE,-w,.35,-l,w,crest,l)
+    merlons=max(2,min(10,round(l/2.2)))
+    for i in range(merlons):
+        if _keep(seed,("merlon",i),damage):
+            a=-l+2*l*(i+.15)/merlons
+            b=-l+2*l*(i+.65)/merlons
+            mesh.box(STONE,-w,crest,a,w,crest+min(0.95,h*.24),b)
+
+
 def _waterfront(mesh,kind,w,l,h,stage,damage,seed,ground):
     rows=max(2,min(9,math.ceil(l/2.5)+1))
     for i,z in enumerate(np.linspace(-l*.92,l*.92,rows)):
@@ -592,6 +604,8 @@ def _structure(record, ground, pier=None):
         _waterfront(mesh,kind,w/2,l/2,h,stage,damage,seed,local_ground)
     elif kind=="tower":
         _tower(mesh,w/2,l/2,h,stage,damage,seed,local_ground)
+    elif kind=="wall":
+        _wall(mesh,w/2,l/2,h,damage,seed,local_ground)
     elif kind=="field":
         patch=None
         if ground.columns:

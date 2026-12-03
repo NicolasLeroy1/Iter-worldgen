@@ -270,7 +270,7 @@ class ProjectJobs:
 
     def submit(self, request):
         if not isinstance(request, dict) or request.keys() - {
-            "project", "kind", "cycles", "start", "preview", "include_field", "geometry"
+            "project", "kind", "cycles", "start", "preview", "include_field", "geometry", "tiles"
         }:
             raise ValueError("Invalid terrain job request")
         kind = request.get("kind")
@@ -294,6 +294,9 @@ class ProjectJobs:
         geometry = request.get("geometry", "all")
         if "geometry" in request and (kind != "export" or geometry not in EXPORT_GEOMETRY):
             raise ValueError("Choose all, vegetation or none for an export job's geometry")
+        tiles = request.get("tiles", 1)
+        if "tiles" in request and (kind != "export" or type(tiles) is not int or not 1 <= tiles <= 8):
+            raise ValueError("Export tiles must be an integer between 1 and 8")
         project = {key: project[key] for key in PROJECT_INPUTS if key in project}
         with self.lock:
             if self.closed or self.active >= ACTIVE_LIMIT:
@@ -303,7 +306,7 @@ class ProjectJobs:
             self.jobs[key] = job
             self.active += 1
             pool = self.export_executor if kind == "export" else self.sim_executor
-            pool.submit(self._run, job, kind, project, cycles, start, preview, include_field, geometry)
+            pool.submit(self._run, job, kind, project, cycles, start, preview, include_field, geometry, tiles)
         return key
 
     def get(self, key):
@@ -383,7 +386,7 @@ class ProjectJobs:
             job.survey = None
             del self.jobs[key]
 
-    def _run(self, job, kind, project, cycles, start, preview, include_field, geometry):
+    def _run(self, job, kind, project, cycles, start, preview, include_field, geometry, tiles=1):
         result = None
         error = None
         survey_cache = None
@@ -426,6 +429,7 @@ class ProjectJobs:
                         project_masks=project.get("masks"),
                         cave_geometry=geometry == "all",
                         vegetation_geometry=geometry != "none",
+                        tiles=tiles,
                         check_cancel=check_export,
                     )
                     if len(package) > RESULT_BYTES:

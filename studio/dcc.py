@@ -392,9 +392,9 @@ def _world_feature_glb(survey, category, builder, check_cancel):
         material_idx = 0
         if category == "minerals":
             material_idx = 1
-        elif record.get("kind") == "field":
+        elif record.get("kind") in ("field", "reed"):
             material_idx = 2
-        elif record.get("kind") in ("quay", "pier", "fishing_boat", "cargo_boat", "refuge"):
+        elif record.get("kind") in ("quay", "pier", "fishing_boat", "cargo_boat", "refuge", "deadwood"):
             material_idx = 3
         nodes.append(dict(name=name, mesh=len(meshes), translation=[x - ox, y, z - oz], extras=extras))
         _append_colored_mesh(vertices, name, meshes, views, accessors, binary, material=material_idx)
@@ -469,7 +469,7 @@ def _contact_records(survey):
     return contact_records(width,height,pitch,data)
 
 
-def _terrain_mesh(survey, surface, check_cancel):
+def _terrain_mesh(survey, surface, check_cancel, *, raster_bounds_override=None):
     width, height, pitch = (survey[k] for k in ("width", "height", "pitch"))
     ox, oz = survey["origin"]
     translation = None
@@ -486,8 +486,9 @@ def _terrain_mesh(survey, surface, check_cancel):
         pts,faces,base = mesh(width,height,pitch,surface.tolist(),caves,_contact_records(survey),
                               floor,MAX_MESH_QUADS,check_cancel)
         # Keep small features in local coordinates even on georeferenced imports.
+        bounds = raster_bounds_override or (0, 0, width * pitch, height * pitch)
         return _glb(pts, faces, [survey["origin"][0], 0, survey["origin"][1]],
-                    raster_bounds=(0, 0, width*pitch, height*pitch)), base
+                    raster_bounds=bounds), base
     deepest_cavity = min((intervals[0][0] for intervals in caves.values()), default=minimum)
     base = min(floor, min(minimum, deepest_cavity) - pitch)
     positions, indices = array("f"), array("I")
@@ -594,14 +595,43 @@ def _terrain_mesh(survey, surface, check_cancel):
                 for low, high in _solid_intervals(exterior_bottom, ceiling, intervals):
                     wall(b, a, low, high, index)
     check_cancel()
-    return _glb(positions, indices, translation, raster_bounds=(ox, oz, width*pitch, height*pitch)), base
+    bounds = raster_bounds_override or (ox, oz, width * pitch, height * pitch)
+    return _glb(positions, indices, translation, raster_bounds=bounds), base
 
 
-def export_terrain(survey, material_names, *, project_masks=None, cave_geometry=True, vegetation_geometry=True, check_cancel=None):
+def _slice_tile_survey(survey, elevation_2d, col0, col1, row0, row1):
+    width = survey["width"]
+    pitch = survey["pitch"]
+    ox, oz = survey["origin"]
+    tw, th = col1 - col0, row1 - row0
+    tile_survey = {
+        "width": tw,
+        "height": th,
+        "pitch": pitch,
+        "origin": [ox + col0 * pitch, oz + row0 * pitch],
+        "floor": survey.get("floor", float(elevation_2d.min())),
+    }
+    if "sections" in survey:
+        recs = _raw_field(survey, "sections", "<f4").reshape(-1, 5)
+        keep = []
+        for cell, surf, lo, hi, mat in recs:
+            ci = int(cell)
+            cx, cz = ci % width, ci // width
+            if col0 <= cx < col1 and row0 <= cz < row1:
+                keep.append([float((cz - row0) * tw + (cx - col0)), surf, lo, hi, mat])
+        if keep:
+            arr = np.asarray(keep, dtype="<f4")
+            tile_survey["sections"] = base64.b64encode(arr.tobytes()).decode("ascii")
+    return tile_survey, elevation_2d[row0:row1, col0:col1].reshape(-1)
+
+
+def export_terrain(survey, material_names, *, project_masks=None, cave_geometry=True, vegetation_geometry=True, tiles=1, check_cancel=None):
     """Package registered float32 EXRs and optional geometry. A cancellation callback may raise."""
     if check_cancel is None:
         def check_cancel():
             pass
+    if type(tiles) is not int or not 1 <= tiles <= 8:
+        raise ValueError("Terrain export tiles must be an integer between 1 and 8")
 
     check_cancel()
     width, height, pitch = (survey[k] for k in ("width", "height", "pitch"))
@@ -632,6 +662,8 @@ def export_terrain(survey, material_names, *, project_masks=None, cave_geometry=
                                 ("roots", "root-thickness.exr", "embedded_root_thickness"),
                                 ("mycelium", "mycelium-thickness.exr", "embedded_mycelium_thickness"),
                                 ("beach_sand", "beach-sand.exr", "mobile_beach_sand_thickness"),
+                                ("snow", "snow-depth.exr", "snow_depth"),
+                                ("water_table", "water-table.exr", "subsurface_water_table"),
                                 ("delta", "change.exr", "elevation_change_from_baseline"),
                                 ("sculpt", "last-operation-delta.exr", "last_operation_elevation_change")):
         if key in survey:
@@ -721,8 +753,10 @@ def export_terrain(survey, material_names, *, project_masks=None, cave_geometry=
                                           "coordinates": "world_m", "volume_m3": survey.get("cave_water_m3")}
         if cave_geometry:
             from .settlement_mesh import features as settlement_features
-            from .world_mesh import mineral_features
-            for category, builder in (("settlements", settlement_features), ("minerals", mineral_features)):
+            from .world_mesh import mineral_features, prop_features
+            for category, builder in (("settlements", settlement_features),
+                                      ("minerals", mineral_features),
+                                      ("props", prop_features)):
                 if survey.get(category):
                     geometry = _world_feature_glb(survey, category, builder, check_cancel)
                     if geometry:
@@ -732,20 +766,43 @@ def export_terrain(survey, material_names, *, project_masks=None, cave_geometry=
                         if category == "settlements":
                             manifest[category]["centres"] = survey[category].get("centres", [])
                             manifest[category]["berths"] = survey[category].get("berths", [])
-            mesh, base = _terrain_mesh(survey, elevation, check_cancel)
-            manifest["checksums"]["terrain.glb"] = hashlib.sha256(mesh).hexdigest()
-            entry = ZipInfo("terrain.glb")
-            entry.compress_type = ZIP_DEFLATED
-            data = memoryview(mesh)
-            chunk_size = 1024 * 1024
-            with archive.open(entry, "w") as target:
-                for start in range(0, len(data), chunk_size):
-                    check_cancel()
-                    target.write(data[start:start + chunk_size])
-            manifest["mesh"] = {"file": "terrain.glb", "semantic": "solid_air_interface",
-                                "coordinates": "world_m", "base_elevation_m": base, "representation": "column_faces",
-                                "raster_uv": {"attribute": "TEXCOORD_0", "origin": "northwest_cell_corner",
-                                              "u_axis": "+X", "v_axis": "+Z", "projection": "planar_xz"}}
+            if tiles > 1:
+                full_bounds = (ox, oz, width * pitch, height * pitch)
+                col_edges = [round(width * c / tiles) for c in range(tiles + 1)]
+                row_edges = [round(height * r / tiles) for r in range(tiles + 1)]
+                tile_entries = []
+                for r in range(tiles):
+                    for c in range(tiles):
+                        c0, c1 = col_edges[c], col_edges[c + 1]
+                        r0, r1 = row_edges[r], row_edges[r + 1]
+                        if c1 <= c0 or r1 <= r0:
+                            continue
+                        t_survey, t_elev = _slice_tile_survey(survey, grid_h, c0, c1, r0, r1)
+                        t_mesh, t_base = _terrain_mesh(t_survey, t_elev, check_cancel, raster_bounds_override=full_bounds)
+                        t_name = f"terrain-tile-{r}-{c}.glb"
+                        record_file(t_name, t_mesh, ZIP_DEFLATED)
+                        tile_entries.append({
+                            "file": t_name, "row": r, "col": c,
+                            "origin_xz_m": t_survey["origin"],
+                            "size_xz_m": [(c1 - c0) * pitch, (r1 - r0) * pitch],
+                            "base_elevation_m": t_base,
+                        })
+                manifest["terrain_tiles"] = tile_entries
+            else:
+                mesh, base = _terrain_mesh(survey, elevation, check_cancel)
+                manifest["checksums"]["terrain.glb"] = hashlib.sha256(mesh).hexdigest()
+                entry = ZipInfo("terrain.glb")
+                entry.compress_type = ZIP_DEFLATED
+                data = memoryview(mesh)
+                chunk_size = 1024 * 1024
+                with archive.open(entry, "w") as target:
+                    for start in range(0, len(data), chunk_size):
+                        check_cancel()
+                        target.write(data[start:start + chunk_size])
+                manifest["mesh"] = {"file": "terrain.glb", "semantic": "solid_air_interface",
+                                    "coordinates": "world_m", "base_elevation_m": base, "representation": "column_faces",
+                                    "raster_uv": {"attribute": "TEXCOORD_0", "origin": "northwest_cell_corner",
+                                                  "u_axis": "+X", "v_axis": "+Z", "projection": "planar_xz"}}
         check_cancel()
         archive.writestr(ZipInfo("manifest.json"), json.dumps(manifest, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
                          compress_type=ZIP_DEFLATED)

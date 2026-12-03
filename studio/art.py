@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 
 MOTIFS = {m["id"]: m for m in json.loads(Path(__file__).with_name("motifs.json").read_text(encoding="utf-8"))}
+RIGS = json.loads(Path(__file__).with_name("rigs.json").read_text(encoding="utf-8"))
 PALETTES = ("lichen", "crepuscule", "porcelaine")
 
 
@@ -26,7 +27,7 @@ FORMS = {"giant_tree": ("windswept", "weeping"), "giant_mushroom": ("bell", "she
          "building": ("cottage", "tower", "mill", "market", "storehouse", "workshop", "farmstead", "fishery", "refuge"),
          "farm": ("vineyard",)}
 ART_FIELDS = ("muted", "resolution_m", "max_road_grade_pct", "form", "spread", "flowering", "height_m", "root_axes", "twig_length_m", "specimen_seed", "twig_focus")
-SUBSTRATES = ["Fond marin", "Côte à promontoires", "Terrasses fluviales"]
+SUBSTRATES = ["Fond marin", "Côte à promontoires", "Terrasses fluviales", "Plaine vierge", "Plateau stratifié"]
 
 
 def words(value, limit, field):
@@ -102,7 +103,7 @@ def capture(passes, title, event, trace, x=0, z=0, radius=550, bearing=0, palett
     motif = dict(format="terrain-motif", revision=1, title=words(title, 80, "title"),
                  event=words(event, 500, "event"), trace=words(trace, 500, "trace"),
                  frame=dict(x=x, z=z, radius=radius, bearing=bearing),
-                 palette=palette, substrate=number(substrate, 0, 2, "substrate", True), steps=[])
+                 palette=palette, substrate=number(substrate, 0, 4, "substrate", True), steps=[])
     sine, cosine = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
     for op in sequence(passes):
         validate_pass(op)
@@ -144,7 +145,7 @@ def compose(motif, variation=824719, x=None, z=None, radius=None, bearing=None, 
                                       frame.get("bearing", 0) if bearing is None else bearing)
     intensity = number(intensity, 0.25, 1.25, "intensity")
     duration = number(duration, 0.25, 1, "duration")
-    substrate = number(motif.get("substrate", 0) if substrate is None else substrate, 0, 2, "substrate", True)
+    substrate = number(motif.get("substrate", 0) if substrate is None else substrate, 0, 4, "substrate", True)
     east, north = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
     passes = []
     for step in sequence(motif.get("steps")):
@@ -197,7 +198,7 @@ for model in BUILTIN_MODELS:
 
 def catalog(local_model=None):
     models = [*BUILTIN_MODELS, local_model] if local_model else BUILTIN_MODELS
-    return {"motifs": list(MOTIFS.values()), "palettes": PALETTES,
+    return {"motifs": list(MOTIFS.values()), "rigs": RIGS, "palettes": PALETTES,
             "models": [m["id"] for m in models], "terrain_models": models,
             "coordinates": "Metres. North = -Z. Bearings clockwise from north.",
             "limits": {"passes": 20, "cycles": 128, "motif_radius_m": [120, 1100], "intensity": [0.25, 1.25]}}

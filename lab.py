@@ -361,7 +361,7 @@ class AtlasHandler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "Terrain job not found"})
 
 
-def run_pipeline(host, source, output, *, cycles=-1, start=0, geometry=None):
+def run_pipeline(host, source, output, *, cycles=-1, start=0, geometry=None, tiles=None):
     """Run the same authoritative survey or export job as the project editor."""
     from studio.project import MAX_ARCHIVE_BYTES, unpack_project
 
@@ -369,8 +369,8 @@ def run_pipeline(host, source, output, *, cycles=-1, start=0, geometry=None):
     kind = kinds.get(output.suffix.lower())
     if kind is None:
         raise ValueError("Choose .json for a survey or .zip for a DCC package")
-    if kind != "export" and (geometry is not None or start != 0):
-        raise ValueError("--geometry and --start apply to DCC packages ending in .zip")
+    if kind != "export" and (geometry is not None or start != 0 or tiles is not None):
+        raise ValueError("--geometry, --start and --tiles apply to DCC packages ending in .zip")
     if source.resolve() == output.resolve():
         raise ValueError("Choose an output path distinct from the input recipe")
     with source.open("rb") as recipe_file:
@@ -381,6 +381,8 @@ def run_pipeline(host, source, output, *, cycles=-1, start=0, geometry=None):
         request = {"project": project, "kind": kind, "cycles": cycles, "start": start}
         if geometry is not None:
             request["geometry"] = geometry
+        if tiles is not None:
+            request["tiles"] = tiles
         key = jobs.submit(request)
         data, _, compressed = jobs.wait(key)
     finally:
@@ -411,6 +413,7 @@ def main():
     pipeline.add_argument("--cycles", type=int, default=-1, help="Cycle to deliver (default: final cycle)")
     pipeline.add_argument("--start", type=int, default=0, help="Baseline cycle for change.exr in a DCC package")
     pipeline.add_argument("--geometry", choices=EXPORT_GEOMETRY, help="DCC geometry to include alongside the EXRs (default: all)")
+    pipeline.add_argument("--tiles", type=int, help="Split terrain.glb into N x N world tiles (1-8)")
     create = commands.add_parser("compose", help="Write an editable recipe from an event")
     create.add_argument("motif", help="Catalogue ID or path to a terrain-motif JSON file")
     create.add_argument("--out", type=Path, required=True)
@@ -474,7 +477,7 @@ def main():
     host = Host(args.model_dir)
     if args.mode == "pipeline":
         try:
-            run_pipeline(host, args.source, args.out, cycles=args.cycles, start=args.start, geometry=args.geometry)
+            run_pipeline(host, args.source, args.out, cycles=args.cycles, start=args.start, geometry=args.geometry, tiles=args.tiles)
         except KeyboardInterrupt:
             raise SystemExit(130)
         return
