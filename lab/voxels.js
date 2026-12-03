@@ -130,8 +130,8 @@ export function voxelSection(form, state, apply, orbit) {
   }
   function position(e) {
     const rect = canvas.getBoundingClientRect();
-    const ix = Math.min(w-1,Math.max(0,Math.floor((e.clientX-rect.left)*w/rect.width)));
-    const iy = h-1-Math.min(h-1,Math.max(0,Math.floor((e.clientY-rect.top)*h/rect.height)));
+    const ix = Math.min(w-1,Math.max(0,Math.floor((e.clientX+0.5-rect.left)*w/rect.width)));
+    const iy = h-1-Math.min(h-1,Math.max(0,Math.floor((e.clientY+0.5-rect.top)*h/rect.height)));
     return [shown.origin[0]+ix*shown.step,shown.origin[1]+iy*shown.step,shown.origin[2],shown.data[iy*w+ix]];
   }
   canvas.onpointermove = e => {

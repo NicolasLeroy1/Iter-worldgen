@@ -16,6 +16,12 @@ import {
   undoState,
   upsertInfluence,
 } from "../lab/ui/state.js";
+import {
+  COUPLED_INFLUENCE_KINDS,
+  INFLUENCE_FIELD_SCOPE,
+  PROCESS_GROUPS,
+  processCategory,
+} from "../lab/ui/inspector.js";
 
 test("history branching isolates parallel timelines and preserves undo/redo", () => {
   const base = { project: { seed: 1, title: "Main" }, audition: false };
@@ -107,4 +113,16 @@ test("client-side derived fields and feathered masks evaluate slope, insolation,
   const mask = evaluateFieldMask(snow, { field: "snow_depth", min: 1.0, feather: 0.5, invert: false });
   assert.equal(mask[0], 0);
   assert.equal(mask[7], 255);
+});
+
+test("process groups cover all coupled influence kinds and field scopes resolve categories", () => {
+  const grouped = new Set(PROCESS_GROUPS.flatMap(g => g.kinds));
+  for (const kind of Object.keys(COUPLED_INFLUENCE_KINDS)) {
+    assert.ok(grouped.has(kind), `Missing process group for ${kind}`);
+  }
+  assert.equal(processCategory("spring"), "hydro");
+  assert.equal(processCategory("quarry"), "geo");
+  assert.equal(processCategory("wildfire"), "eco");
+  assert.equal(processCategory("wall"), "settle");
+  assert.ok(INFLUENCE_FIELD_SCOPE.snowline_m.includes("glacier"));
 });

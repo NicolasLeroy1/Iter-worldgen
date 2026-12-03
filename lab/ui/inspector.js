@@ -37,6 +37,89 @@ export const COUPLED_INFLUENCE_KINDS = {
   excavate: "Excavation locale",
 };
 
+export const PROCESS_GROUPS = [
+  {
+    id: "hydro",
+    label: "Hydrologie & Climat",
+    kinds: ["runoff", "spring", "drain", "dam", "orographic_rain", "rain", "snow", "glacier", "storm_surge", "coastal_drift", "beach", "wind"],
+  },
+  {
+    id: "geo",
+    label: "Tectonique & Géologie",
+    kinds: ["uplift", "subsidence", "fold", "fault", "vent", "lava", "ash", "talus", "weather", "seismic_fatigue", "rock_collapse", "quarry", "excavate", "dune", "crystal"],
+  },
+  {
+    id: "eco",
+    label: "Écologie & Flore",
+    kinds: ["forest", "succession", "meadow", "flowers", "mycelium", "landmark", "wildfire", "scatter"],
+  },
+  {
+    id: "settle",
+    label: "Établissements & Ouvrages",
+    kinds: ["town", "port", "building", "road", "farm", "wall", "ruin"],
+  },
+];
+
+export const INFLUENCE_FIELD_SCOPE = {
+  bias: ["orographic_rain"],
+  max_span: ["rock_collapse"],
+  evaporation: ["spring", "drain"],
+  snowline_m: ["snow", "glacier"],
+  prop_kind: ["scatter"],
+  height_m: ["dam", "wall", "glacier"],
+  depth: ["quarry", "excavate"],
+  form: ["forest", "flowers", "mycelium", "landmark", "building", "dune", "scatter"],
+  spread: ["forest", "flowers", "mycelium", "landmark", "dune"],
+};
+
+export function processCategory(kind) {
+  for (const group of PROCESS_GROUPS) {
+    if (group.kinds.includes(kind)) return group.id;
+  }
+  return "geo";
+}
+
+export function populateCategorizedSelect(select, entries) {
+  if (!select) return;
+  const entryMap = new Map(entries);
+  const used = new Set();
+  const fragment = document.createDocumentFragment();
+  for (const group of PROCESS_GROUPS) {
+    const options = [];
+    for (const kind of group.kinds) {
+      if (!entryMap.has(kind) || used.has(kind)) continue;
+      used.add(kind);
+      options.push(new Option(entryMap.get(kind), kind));
+    }
+    if (options.length) {
+      const optgroup = document.createElement("optgroup");
+      optgroup.label = group.label;
+      optgroup.append(...options);
+      fragment.append(optgroup);
+    }
+  }
+  const leftovers = [];
+  for (const [kind, label] of entries) {
+    if (!used.has(kind)) leftovers.push(new Option(label, kind));
+  }
+  if (leftovers.length) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = "Autres";
+    optgroup.append(...leftovers);
+    fragment.append(optgroup);
+  }
+  select.replaceChildren(fragment);
+}
+
+export function syncInfluenceFieldVisibility(form) {
+  if (!form) return;
+  const kind = form.elements?.kind?.value || "";
+  for (const el of form.querySelectorAll("[data-kind-scope]")) {
+    const scope = (el.dataset.kindScope || "").split(/\s+/).filter(Boolean);
+    el.hidden = scope.length > 0 && !scope.includes(kind);
+  }
+}
+
 export function populateInfluenceForm(form, inf = null, fallbackCycle = 0) {
   const e = form.elements;
   e.id.value = inf?.id || "";
@@ -62,6 +145,7 @@ export function populateInfluenceForm(form, inf = null, fallbackCycle = 0) {
   if (e.resolution_m) e.resolution_m.value = inf?.resolution_m ?? "";
   if (e.form) e.form.value = inf?.form || "natural";
   if (e.spread) e.spread.value = inf?.spread ?? 1.0;
+  syncInfluenceFieldVisibility(form);
 
   const fm = inf?.field_mask;
   e.field_name.value = fm?.field || "";

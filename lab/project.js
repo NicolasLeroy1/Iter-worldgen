@@ -28,13 +28,16 @@ import {
   runJob as apiRunJob,
   successful,
 } from "./ui/api.js";
-import { renderInfluenceLanes } from "./ui/timeline.js";
+import { renderInfluenceLanes, renderSequencer } from "./ui/timeline.js";
+import { mountDock } from "./ui/dock.js";
 import {
   COUPLED_INFLUENCE_KINDS,
   DERIVED_FIELDS,
+  populateCategorizedSelect,
   populateInfluenceForm,
   readInfluenceForm,
   renderDiagnostics,
+  syncInfluenceFieldVisibility,
 } from "./ui/inspector.js";
 
 const get = id => document.getElementById("project-" + id);
@@ -253,14 +256,20 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
   let motifCatalog;
   let rigCatalog;
   let activeMaskImage = null;
+  let latestSequence = [];
   let validity = 0;
   let mode = "step", brushArmed = false;
 
-  for (const [kind, [label]] of Object.entries(palette)) eventFields.kind.add(new Option(label, kind));
-  for (const [kind, [label]] of Object.entries(palette)) influenceForm.elements.kind.add(new Option(label, kind));
-  for (const [kind, label] of Object.entries(COUPLED_INFLUENCE_KINDS)) influenceForm.elements.kind.add(new Option(label, kind));
+  const eventEntries = Object.entries(palette).map(([kind, [label]]) => [kind, label]);
+  const influenceEntries = [
+    ...eventEntries,
+    ...Object.entries(COUPLED_INFLUENCE_KINDS),
+  ];
+  populateCategorizedSelect(eventFields.kind, eventEntries);
+  populateCategorizedSelect(influenceForm.elements.kind, influenceEntries);
   for (const [value, label] of DERIVED_FIELDS) influenceForm.elements.field_name.add(new Option(label, value));
   for (const [name, [label]] of Object.entries(materials)) materialFields.material.add(new Option(label, name));
+  syncInfluenceFieldVisibility(influenceForm);
 
   function message(value) {
     get("status").textContent = value;
@@ -369,6 +378,8 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     get("run-pipeline").disabled = !project || busyWithFile || Boolean(renderJob?.fullPipeline);
     get("download-recipe").disabled = !project || busyWithFile;
     get("event-submit").disabled = mode === "step" ? !canStamp() : !project || project.recipe.passes == null;
+    const dot = get("status-dot");
+    if (dot) dot.classList.toggle("is-busy", Boolean(renderJob || exportJob || busyWithFile));
   }
 
   function canStamp(importingPasses = false) {
@@ -434,12 +445,14 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     get("playhead").max = total;
     get("playhead").value = requested;
     get("playhead").disabled = total === 0;
-    for (const id of ["play", "step-1", "step-5"]) {
+    for (const id of ["play", "step-1", "step-5", "step-back", "step-start"]) {
       if (get(id)) get(id).disabled = total === 0;
     }
     get("cycle").textContent = requested + " / " + total + shown;
     compareForm.elements.start.max = requested;
     if (compareForm.elements.start.valueAsNumber > requested) compareForm.elements.start.value = requested;
+    updateViewportHud();
+    syncSequencer();
   }
 
   let voxelFrame, voxelRequest=0;
@@ -691,6 +704,24 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     }
   }
 
+  const TAB_TITLES = {
+    events: "Inspecteur · Séquence",
+    influences: "Inspecteur · Influence",
+    masks: "Inspecteur · Masque",
+    terrain: "Inspecteur · Matière & Voxels",
+    scenes: "Inspecteur · Scène",
+  };
+
+  function updateViewportHud() {
+    const hud = get("viewport-hud");
+    if (!hud || !project) return;
+    const viewLabels = { map: "Carte 2D", "3d": "Relief 3D", caves: "Cavités", voxels: "Voxels", section: "Coupe" };
+    const layer = get("layer")?.selectedOptions?.[0]?.textContent || "Relief";
+    const cycleLabel = currentCycle >= 0 ? `Cycle ${currentCycle}` : `Cycle ${selectedCycle()}`;
+    const preview = get("preview")?.checked ? " · Aperçu" : "";
+    hud.textContent = `${viewLabels[activeView] || activeView} · ${layer} · ${cycleLabel}${preview}`;
+  }
+
   function selectTab(name) {
     if (stroke) endStroke(false);
     activeTab = name;
@@ -700,6 +731,11 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       control.setAttribute("aria-pressed", String(selectedTab));
       get(control.dataset.projectTab).hidden = !selectedTab;
     }
+    for (const pane of workspace.querySelectorAll("[data-inspector-tab]")) {
+      pane.hidden = pane.dataset.inspectorTab !== name;
+    }
+    const titleEl = get("inspector-title");
+    if (titleEl) titleEl.textContent = TAB_TITLES[name] || "Inspecteur";
     if (name !== "events") {
       setPlacing(false);
       setBrush(false);
@@ -728,6 +764,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     get("frame-brush").hidden = !["map","3d","caves"].includes(name);
     get("cut").hidden = name !== "section";
     get("orbit-status").hidden = true;
+    updateViewportHud();
     if (orbit) {
       try {
         pendingViewport ??= import("./terrain3d.js").then(({ createTerrainViewport }) => createTerrainViewport(get("orbit")));
@@ -980,6 +1017,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       }
     }
     raster = paint(source, layerName, 315, [], overlay);
+    updateViewportHud();
     paintSoon();
   }
 
@@ -1097,6 +1135,58 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       },
     });
     if (diag) renderDiagnostics(diag, reports);
+    syncSequencer();
+  }
+
+  function syncSequencer() {
+    const seqEl = get("sequencer");
+    if (!seqEl || !project) return;
+    renderSequencer(seqEl, {
+      sequence: latestSequence,
+      influences: project.influences || [],
+      reports: rawSurvey?.influence_reports || [],
+      totalCycles: Math.max(1, totalCycles(project)),
+      currentCycle: Math.max(0, selectedCycle()),
+      selectedEventId: selected,
+      selectedInfluenceId: selectedInfluence,
+      onSelectEvent(id) {
+        const match = latestSequence.find(item => item.entry.id === id);
+        if (!match) return;
+        selected = id;
+        setPlacing(false);
+        eventForm(match.entry);
+        listEvents();
+        showBudget();
+        selectTab("events");
+      },
+      onSelectInfluence(id) {
+        selectedInfluence = id;
+        const found = (project.influences || []).find(i => i.id === id);
+        if (found) populateInfluenceForm(influenceForm, found, selectedCycle());
+        syncInfluences();
+        syncOrbitGizmo();
+        selectTab("influences");
+      },
+      onScrub(cycle) {
+        stopPlayback();
+        updateView({ cycles: cycle });
+        labelCycle();
+        queueSample(80);
+      },
+    });
+  }
+
+  function syncSceneSummary() {
+    const el = get("scene-summary");
+    if (!el || !project) return;
+    const shape = grid(project);
+    const passes = (project.recipe.passes || []).length;
+    const strokes = (project.strokes || []).length;
+    const influences = (project.influences || []).length;
+    el.innerHTML =
+      `<div>Grille : <strong>${shape.width} × ${shape.height}</strong> (${precision.format(shape.pitch)} m)</div>` +
+      `<div>Horizon : <strong>${totalCycles(project)}</strong> cycles</div>` +
+      `<div>Opérations : <strong>${passes}</strong> · Gestes : <strong>${strokes}</strong> · Influences : <strong>${influences}</strong></div>`;
   }
 
   function syncTerrain() {
@@ -1146,6 +1236,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       const inf = (project.influences || []).find(i => i.id === selectedInfluence);
       populateInfluenceForm(influenceForm, inf || null, selectedCycle());
     }
+    syncSceneSummary();
     activeMaskImage = null;
     refreshActions();
   }
@@ -1186,6 +1277,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       sequence.push({ entry: { ...stamp.process, id: stamp.id }, at: stamp.at, end: stamp.at + length, index, source: "strokes" });
     }
     sequence.sort((a, b) => a.at - b.at || Number(a.source === "passes") - Number(b.source === "passes"));
+    latestSequence = sequence;
     for (const { entry, at, end, index, source } of sequence) {
       const label = entry.caption || palette[entry.kind]?.[0] || entry.kind;
       const row = document.createElement("li");
@@ -1236,6 +1328,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       after.disabled = index === neighbors.length - 1 || source === "events" && neighbors[index + 1]?.cycle !== entry.cycle;
       row.append(before, after, remove);
     }
+    syncSequencer();
   }
 
   function focusMute(id) {
@@ -1834,7 +1927,9 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       message(err.message);
     }
   };
+  influenceForm.elements.kind.addEventListener("change", () => syncInfluenceFieldVisibility(influenceForm));
   influenceForm.addEventListener("input", () => {
+    syncInfluenceFieldVisibility(influenceForm);
     if (get("layer")?.value === "field_mask") paintLayer();
     if (viewport && ["3d", "caves"].includes(activeView)) {
       const e = influenceForm.elements;
@@ -2327,6 +2422,15 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       }, 650);
     };
   }
+  if (get("step-start")) {
+    get("step-start").onclick = () => {
+      stopPlayback();
+      updateView({ cycles: 0 });
+      labelCycle();
+      queueSample(40);
+    };
+  }
+  if (get("step-back")) get("step-back").onclick = () => { stopPlayback(); stepCycle(-1); };
   if (get("step-1")) get("step-1").onclick = () => { stopPlayback(); stepCycle(1); };
   if (get("step-5")) get("step-5").onclick = () => { stopPlayback(); stepCycle(5); };
   if (get("clip-z")) {
@@ -2384,6 +2488,27 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     }
   };
   new ResizeObserver(paintSoon).observe(map);
+  mountDock(workspace, {
+    onResize() {
+      paintSoon();
+      viewport?.resize();
+    },
+    onThemeChange() {
+      paintSoon();
+      viewport?.resize();
+    },
+    onShortcut(action, arg) {
+      if (!active || !project) return;
+      if (action === "play") get("play")?.click();
+      else if (action === "step") { stopPlayback(); stepCycle(arg); }
+      else if (action === "view") setView(arg);
+      else if (action === "frame") frameBrush();
+      else if (action === "brush" && mode === "step") {
+        if (activeTab !== "events") selectTab("events");
+        setBrush(!brushArmed);
+      }
+    },
+  });
   toggle(true).catch(error => message(error.message));
 }
 

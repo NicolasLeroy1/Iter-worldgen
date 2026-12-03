@@ -36,6 +36,7 @@ ASSETS.update({"/voxels.js": ("voxels.js", "text/javascript"), "/brushes.js": ("
                "/ui/api.js": ("ui/api.js", "text/javascript"),
                "/ui/timeline.js": ("ui/timeline.js", "text/javascript"),
                "/ui/inspector.js": ("ui/inspector.js", "text/javascript"),
+               "/ui/dock.js": ("ui/dock.js", "text/javascript"),
                "/ui/viewport.js": ("ui/viewport.js", "text/javascript")})
 
 

@@ -1,387 +1,504 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="dark">
  <head>
   <meta charset="utf-8"/>
   <meta content="width=device-width, initial-scale=1" name="viewport"/>
-  <title>
-   Iter Worldgen · Atelier de paysages
-  </title>
+  <title>Iter Worldgen · Atelier de paysages</title>
   <link href="/project.css" rel="stylesheet"/>
-  <script src="/project.js" type="module">
-  </script>
+  <script src="/project.js" type="module"></script>
  </head>
  <body>
-  <header class="mast">
-   <div class="brand">
-    <i aria-hidden="true">
-     ✷
-    </i>
-    <span>
-     Iter Worldgen
-    </span>
-   </div>
-   <span class="division">
-    Atelier de paysages
-   </span>
-   <div class="files project-files" id="project-files">
-    <button id="project-blank" type="button">Nouveau</button>
-    <button id="project-open" type="button">Ouvrir un projet</button>
-    <input id="project-file" type="file" accept=".iwg,.json,application/zip,application/json" hidden>
-    <button id="project-save" type="button" disabled>Enregistrer .iwg</button>
-    <button id="project-export" type="button" disabled>Exporter DCC ↓</button>
-   </div>
-  </header>
-  <main id="project-workspace" class="project-workspace">
-   <aside class="project-sidebar" aria-label="Outils du projet">
-    <div class="project-sidebar-header">
-     <span>Outils du projet</span>
-     <div class="project-history" role="group" aria-label="Historique du projet">
-      <select id="project-branch-select" aria-label="Branche d’historique"><option value="main">main</option></select>
-      <button id="project-branch-new" type="button" title="Créer une branche d’historique" aria-label="Créer une branche">⑂</button>
-      <button id="project-undo" type="button" title="Annuler" aria-label="Annuler" disabled>↶</button>
-      <button id="project-redo" type="button" title="Rétablir" aria-label="Rétablir" disabled>↷</button>
+  <div id="project-workspace" class="project-workspace">
+   <header class="studio-topbar">
+    <div class="topbar-left">
+     <div class="brand" title="Iter Worldgen · Simulation markovienne">
+      <i aria-hidden="true">✷</i>
+      <span>Iter Worldgen</span>
      </div>
-    </div>
-    <div class="project-tabs" role="group" aria-label="Outils du projet">
-     <button type="button" data-project-tab="events" aria-controls="project-events" aria-pressed="true">Événements</button>
-     <button type="button" data-project-tab="influences" aria-controls="project-influences" aria-pressed="false">Influences</button>
-     <button type="button" data-project-tab="masks" aria-controls="project-masks" aria-pressed="false">Masques</button>
-     <button type="button" data-project-tab="terrain" aria-controls="project-terrain" aria-pressed="false">Terrain</button>
-     <button type="button" data-project-tab="scenes" aria-controls="project-scenes" aria-pressed="false">Scènes</button>
-    </div>
-    <section class="project-panel" id="project-events" aria-label="Événements">
-     <div class="project-panel-heading">
-      <h2>Séquence</h2>
-      <button id="project-new-event" type="button">Nouveau geste</button>
-     </div>
-     <ol id="project-steps" class="project-steps" aria-label="Événements et cycles" aria-describedby="project-audition-help"></ol>
-     <p class="project-help" id="project-audition-help">Décochez une opération pour rejouer le cycle affiché sans son effet.</p>
-     <form id="project-event-form" class="project-form">
-      <label>Processus<select name="kind" required></select></label>
-      <p class="project-help" id="project-event-help"></p>
-       <div class="art-brush" id="project-art" hidden>
-        <label hidden>Pente maximale des routes (%)<input name="max_road_grade_pct" type="number" min="1" max="40" step="any" placeholder="16"></label>
-        <canvas width="172" height="90" aria-label="Aperçu de la forme du pinceau"></canvas>
-        <label>Forme<select name="art_form"></select></label>
-        <label hidden>Racines plongeantes initiales<input name="root_axes" type="number" min="1" max="12" step="1" placeholder="Selon la graine"></label>
-        <label hidden>Longueur minimale des rameaux (m)<input name="twig_length_m" type="number" min="0.01" max="2400" step="any" placeholder="Selon la hauteur"></label>
-        <label hidden>Rayon de détail local (m)<input name="twig_radius" type="number" min="0.01" max="32768" step="any" placeholder="Toute la couronne"></label>
-        <div hidden data-twig-center>Centre depuis le pied de l’arbre (m)
-          <label>X local<input name="twig_x" type="number" min="-32768" max="32768" step="any" value="0"></label>
-          <label>Hauteur<input name="twig_y" type="number" min="-32768" max="32768" step="any" value="0"></label>
-          <label>Z local<input name="twig_z" type="number" min="-32768" max="32768" step="any" value="0"></label>
-        </div>
-        <label hidden>Graine du spécimen<input name="specimen_seed" type="number" min="0" max="2147483647" step="1" placeholder="Selon le lieu"></label>
-        <label data-tree-height hidden>Hauteur adulte visée (m)<input name="tree_height" type="number" min="4" max="2400" step="any" placeholder="Automatique"></label>
-        <label><span data-scale-label>Envergure (×)</span><input name="art_spread" type="number" min="0.5" max="1.8" step="any" value="1" required></label>
-        <label class="art-flowering"><input name="flowering" type="checkbox"> Floraison rose</label>
-       </div>
-      <button id="project-brush" type="button" aria-pressed="false" aria-describedby="project-brush-hint" aria-controls="project-map">Pinceau sur la carte</button>
-      <p class="project-help" id="project-brush-hint" hidden>Un clic applique ce processus à cet endroit, au cycle affiché.</p>
-      <div class="pair project-event-labels">
-       <label>Nom <input name="caption" maxlength="80" type="text"></label>
-       <label>Chapitre <input name="chapter" maxlength="80" type="text"></label>
-      </div>
-      <div id="project-passage-fields">
-       <label>Durée (cycles)<input name="cycles" type="number" min="1" max="256" step="1" value="6"></label>
-      </div>
-      <div id="project-weather-fields" hidden>
-       <label>Cycle d’application<input name="cycle" type="number" min="0" max="512" step="1" value="0"></label>
-      </div>
-      <label>Intensité<input name="strength" type="number" min="0.1" max="8" step="any" value="1" required></label>
-      <div id="project-located-fields">
-       <div class="pair">
-        <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" value="0" step="1"></label>
-        <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" value="0" step="1"></label>
-        <label>Rayon (m)<input name="radius" type="number" min="0" max="1600" step="1" value="240"></label>
-        <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0"></label>
-       </div>
-       <button id="project-place" class="project-place" type="button" aria-pressed="false">Placer sur la carte</button>
-      </div>
-       <label>Maille locale (m)<input name="resolution_m" type="number" min="0.001" max="64" step="any" placeholder="Automatique"></label>
-      <div id="project-excavation-fields" hidden>
-       <div class="pair">
-        <label>Arrivée X (m)<input name="end_x" type="number" min="-10032832" max="10032832" step="1" value="160"></label>
-        <label>Arrivée Z (m)<input name="end_z" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
-       </div>
-       <button id="project-place-end" class="project-place" type="button" aria-pressed="false">Placer l’arrivée sur la carte</button>
-       <label>Profondeur (m)<input name="depth" type="number" min="0.01" max="2048" step="any" value="10"></label>
-      </div>
-      <button class="primary" id="project-event-submit" type="submit">Appliquer au terrain affiché</button>
-     </form>
-     <output id="project-event-budget" class="project-help project-event-budget" hidden></output>
-     <details id="project-motif-panel" class="project-disclosure">
-      <summary>Placer un motif</summary>
-      <form id="project-motif-form" class="project-form">
-       <label>Motif<select name="motif" required></select></label>
-       <p id="project-motif-trace" class="project-help"></p>
-       <label>Charger un motif JSON<input id="project-motif-file" type="file" accept=".json,application/json"></label>
-       <div class="pair">
-        <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" step="1" value="0" required></label>
-        <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" step="1" value="0" required></label>
-       </div>
-       <button id="project-motif-probe" type="button">Utiliser le point mesuré</button>
-       <div class="pair">
-        <label>Rayon (m)<input name="radius" type="number" min="120" max="1100" step="1" value="550" required></label>
-        <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0" required></label>
-       </div>
-       <div class="pair">
-        <label>Intensité relative<input name="intensity" type="number" min="0.25" max="1.25" step="any" value="1" required></label>
-        <label>Durée relative<input name="duration" type="number" min="0.25" max="1" step="any" value="1" required></label>
-       </div>
-       <button id="project-motif-append" type="submit" disabled>Appliquer le motif au cycle affiché</button>
-      </form>
-     </details>
-    </section>
-    <section class="project-panel" id="project-influences" aria-label="Influences concurrentes" hidden>
-     <div class="project-panel-heading">
-      <h2>Influences markoviennes</h2>
-      <button id="project-influence-new" type="button">Nouvelle</button>
-     </div>
-     <div class="project-rig-bar">
-      <label>Rig prédéfini<select id="project-rig-select"><option value="">Choisir un rig…</option></select></label>
-      <button id="project-rig-apply" type="button" disabled>Appliquer le rig</button>
-     </div>
-     <output id="project-influence-diagnostics" class="project-diagnostics" hidden></output>
-     <ol id="project-influence-list" class="influence-lanes" aria-label="Voies d’influences concurrentes"></ol>
-     <form id="project-influence-form" class="project-form">
-      <input name="id" type="hidden">
-      <label>Processus<select name="kind" required></select></label>
-      <label>Nom<input name="caption" maxlength="80" type="text" placeholder="Ex. Pluie orographique ouest"></label>
-      <div class="pair">
-       <label>Début (cycle)<input name="start_tick" type="number" min="0" max="512" step="1" value="0" required></label>
-       <label>Fin (cycle)<input name="end_tick" type="number" min="0" max="512" step="1" value="12" required></label>
-       <label>Cadence<input name="cadence" type="number" min="1" max="512" step="1" value="1" required></label>
-       <label>Ordre phase<input name="phase_order" type="number" min="-100" max="100" step="1" placeholder="Auto"></label>
-      </div>
-      <div class="pair">
-       <label>Priorité (0–1)<input name="priority" type="number" min="0" max="1" step="0.05" value="1" required></label>
-       <label>Intensité<input name="strength" type="number" min="0.05" max="8" step="any" value="1.5" required></label>
-       <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
-       <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
-       <label>Rayon (m)<input name="radius" type="number" min="0" max="1600" step="1" value="160"></label>
-       <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0"></label>
-       <label>Biais vapeur<input name="bias" type="number" min="-1" max="2" step="0.05" value="0"></label>
-       <label>Portée voûte (m)<input name="max_span" type="number" min="1" max="512" step="1" value="12"></label>
-       <label>Évaporation (0–1)<input name="evaporation" type="number" min="0" max="1" step="0.05" value="0.05"></label>
-       <label>Limite neige (m)<input name="snowline_m" type="number" min="-32768" max="32768" step="5" value="80"></label>
-       <label>Hauteur (m)<input name="height_m" type="number" min="0.5" max="500" step="any" placeholder="Auto"></label>
-       <label>Profondeur (m)<input name="depth" type="number" min="0.2" max="200" step="any" placeholder="Auto"></label>
-       <label>Maille locale (m)<input name="resolution_m" type="number" min="0.05" max="64" step="any" placeholder="Auto"></label>
-       <label>Habillage<select name="prop_kind"><option value="auto">Automatique</option><option value="boulder">Blocs d’éboulis</option><option value="deadwood">Bois mort</option><option value="reed">Roseaux / berges</option><option value="outcrop">Affleurements</option></select></label>
-       <label>Forme<select name="form"><option value="natural">Naturelle</option><option value="windswept">Port en drapeau</option><option value="weeping">Pleurant</option><option value="bell">Cloche</option><option value="shelves">Consoles</option><option value="glade">Clairière</option><option value="avenue">Allée</option><option value="ribbon">Ruban</option><option value="ring">Anneau</option><option value="crescent">Croissant</option><option value="bars">Bancs</option><option value="vineyard">Vignoble</option></select></label>
-       <label>Envergure<input name="spread" type="number" min="0.5" max="1.8" step="0.05" value="1"></label>
-      </div>
-      <fieldset class="project-form" aria-label="Filtre sur champ dérivé">
-       <label>Champ dérivé<select name="field_name"></select></label>
-       <div class="pair">
-        <label>Min<input name="field_min" type="number" step="any" placeholder="—"></label>
-        <label>Max<input name="field_max" type="number" step="any" placeholder="—"></label>
-        <label>Fondu<input name="field_feather" type="number" min="0" step="any" placeholder="0"></label>
-       </div>
-       <div class="pair">
-        <label><input name="field_invert" type="checkbox"> Inverser</label>
-        <label><input name="field_frozen" type="checkbox"> Figer au cycle initial</label>
-       </div>
-      </fieldset>
-      <button id="project-influence-copy-mask" type="button">Copier le masque d’influence peint</button>
-      <div class="project-form-actions">
-       <button class="primary" type="submit">Enregistrer l’influence</button>
-       <button id="project-influence-clear" type="button">Réinitialiser</button>
-      </div>
-     </form>
-    </section>
-    <section class="project-panel" id="project-masks" aria-labelledby="project-mask-heading" hidden>
-     <h2 id="project-mask-heading">Masques de terrain</h2>
-     <div class="project-form">
-      <label>Masque <select id="project-mask-kind"><option value="protection">Protection de la matière</option><option value="influence">Influence des processus</option></select></label>
-      <label>Outil <select id="project-mask-tool"><option value="paint">Pinceau</option><option value="erase">Gomme</option><option value="features">Sélection par relief</option></select></label>
-      <div id="project-mask-brush" class="project-mask-fields">
-       <label class="project-mask-radius" for="project-mask-radius">Rayon du pinceau <output id="project-mask-radius-label" for="project-mask-radius">60 m</output></label>
-       <input id="project-mask-radius" type="range" min="4" max="300" step="1" value="60">
-       <div id="project-mask-stamp" class="pair" hidden>
-        <label>Intensité (%)<input type="number" id="project-mask-strength" min="1" max="100" step="1" value="100" required></label>
-        <label>Bord doux (%)<input type="number" id="project-mask-softness" min="0" max="100" step="1" value="40" required></label>
-       </div>
-      </div>
-      <p class="project-help" id="project-stroke-help">Tracez sur la carte pour peindre le masque sélectionné.</p>
-     </div>
-     <form id="project-mask-features" class="project-form" hidden>
-      <div class="pair">
-       <label>Altitude min. (m)<input name="heightMin" type="number" step="any" value="0" placeholder="Sans limite"></label>
-       <label>Altitude max. (m)<input name="heightMax" type="number" step="any" placeholder="Sans limite"></label>
-       <label>Pente min. (°)<input name="slopeMin" type="number" min="0" max="90" step="any" placeholder="0"></label>
-       <label>Pente max. (°)<input name="slopeMax" type="number" min="0" max="90" step="any" placeholder="90"></label>
-      </div>
-      <fieldset class="pair" data-feathers aria-label="Transitions" hidden>
-       <label>Transition d’altitude (m)<input name="heightFeather" type="number" min="0" step="any" value="0"></label>
-       <label>Transition de pente (°)<input name="slopeFeather" type="number" min="0" max="90" step="any" value="0"></label>
-      </fieldset>
-      <label><input name="invert" type="checkbox"> Inverser la sélection</label>
-      <label>Combiner avec le masque<select name="combine">
-       <option value="replace">Remplacer</option><option value="union">Ajouter la sélection</option>
-       <option value="exclude">Soustraire la sélection</option><option value="intersect">Garder l’intersection</option>
-      </select></label>
-      <output class="project-help" aria-live="polite"></output>
-      <button name="sample" type="button" hidden>Calculer à pleine résolution</button>
-      <button name="apply" type="submit" class="primary" disabled>Appliquer le masque au projet</button>
-     </form>
-     <button id="project-mask-clear" type="button">Réinitialiser ce masque</button>
-     <form id="project-mask-import" class="project-form">
-      <label>Masque externe en niveaux de gris<input name="file" type="file" accept=".exr,.png" aria-describedby="project-mask-format" required></label>
-      <p class="project-help" id="project-mask-format"></p>
-      <button name="apply" type="submit">Remplacer le masque par cette image</button>
-     </form>
-    </section>
-    <section class="project-panel" id="project-terrain" aria-label="Terrain" hidden>
-     <h2>Substrat et échelle</h2>
-     <form id="project-terrain-form" class="project-form">
-      <label>Graine<input name="seed" type="number" min="0" max="2147483647" step="1" required></label>
-      <label>Substrat<select name="substrate"><option value="0">Fond marin</option><option value="1">Plateau côtier</option><option value="2">Terrasses fluviales</option><option value="3">Plaine vierge</option><option value="4">Plateau stratifié</option></select></label>
-      <div class="pair">
-       <label>Largeur (pts)<input name="width" type="number" min="17" max="513" step="1" required></label>
-       <label>Hauteur (pts)<input name="height" type="number" min="17" max="513" step="1" required></label>
-      </div>
-      <div class="pair">
-       <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" required></label>
-       <label>Niveau marin (m)<input name="sea_level" type="number" min="-32768" max="32768" step="any" placeholder="Sans mer"></label>
-       <label>Plancher d’érosion (m)<input name="floor" type="number" min="-32768" max="32768" step="any" placeholder="Auto"></label>
-       <label>Horizon total (cycles)<input name="total_cycles" type="number" min="0" max="512" step="1" placeholder="Auto"></label>
-      </div>
-      <button type="submit">Appliquer au terrain</button>
-      <button id="project-remove-height" type="button" hidden>Revenir au substrat généré</button>
-     </form>
-     <details class="project-disclosure">
-      <summary>Sculpter une coupe de voxels</summary>
-      <form class="project-form" id="project-voxel-form">
-       <div class="pair"><label>Centre X (m)<input name="cx" type="number" step="any" value="0" required></label>
-       <label>Altitude Y (m)<input name="cy" type="number" step="any" value="0" required></label></div>
-       <div class="pair"><label>Coupe à Z (m)<input name="cz" type="number" step="any" value="0" required></label>
-       <label>Pas du voxel (m)<input name="step" type="number" step="any" value="2" required></label></div>
-       <div class="project-form-actions"><button type="submit">Lire la coupe</button>
-       <button name="probe" type="button">Centrer sur la sonde</button></div>
-       <button name="orbit" type="button">Voir le bloc en 3D</button>
-       <div class="pair"><label>Matière du pinceau<select name="material"></select></label>
-       <label>Côté du cube (voxels)<input type="number" name="diameter" min="1" max="31" value="3" required></label></div>
-       <label>Peindre dans un bloc existant<select name="octant_depth">
-        <option value="">Nouveau bloc</option>
-       </select></label>
-       <p class="project-help">Au cycle 0, cliquez dans la coupe pour peindre le substrat. Choisissez Air pour creuser ou Eau pour remplir une cavité.</p>
-       <canvas width="161" height="101" hidden aria-label="Coupe verticale X/Y des matériaux"></canvas>
-       <output aria-live="polite"></output>
-      </form>
-     </details>
-     <details class="project-disclosure">
-      <summary>Importer une carte d’altitude</summary>
-      <form id="project-height-form" class="project-form">
-       <label>Fichier EXR ou PNG 16 bits<input name="file" type="file" accept=".exr,.png,image/png,image/x-exr" required></label>
-       <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" value="4" required></label>
-       <div class="pair">
-        <label>Altitude min. (m)<input name="min_height" type="number" step="any" placeholder="PNG"></label>
-        <label>Altitude max. (m)<input name="max_height" type="number" step="any" placeholder="PNG"></label>
-       </div>
-       <p class="project-help">Renseignez les deux altitudes pour un PNG. Les valeurs d’un EXR sont lues en mètres.</p>
-       <button type="submit">Importer le relief</button>
-      </form>
-     </details>
-     <details class="project-disclosure">
-      <summary>Propriétés des matériaux</summary>
-      <form id="project-material-form" class="project-form">
-       <label>Matériau<select name="material" required></select></label>
-       <div class="pair">
-        <label>Cohésion<input name="cohesion" type="number" min="0" max="1" step="any" required></label>
-        <label>Altérabilité<input name="weathering" type="number" min="0" max="4" step="any" required></label>
-       </div>
-       <div class="project-form-actions">
-        <button type="submit">Appliquer</button>
-        <button id="project-material-default" type="button">Rétablir</button>
-       </div>
-      </form>
-     </details>
-    </section>
-    <section class="project-panel" id="project-scenes" aria-labelledby="project-scenes-heading" hidden>
-     <h2 id="project-scenes-heading">Scènes de référence</h2>
-     <div id="project-scene-list" class="project-scene-list"></div>
-     <button id="project-reset-scene" type="button" disabled>Rétablir la scène d’origine</button>
-    </section>
-   </aside>
-   <article class="project-stage" aria-label="Terrain du projet">
-    <header class="project-heading">
-     <label class="project-name-label" for="project-name">Nom du projet</label>
+     <label class="sr-only" for="project-name">Nom du projet</label>
      <input id="project-name" type="text" placeholder="Terrain sans titre" maxlength="80" autocomplete="off">
-     <output id="project-size" class="project-size"></output>
+     <div class="files project-files" id="project-files">
+      <button id="project-blank" type="button" title="Créer un terrain vierge">Nouveau</button>
+      <button id="project-open" type="button" title="Ouvrir un projet .iwg ou .json">Ouvrir</button>
+      <input id="project-file" type="file" accept=".iwg,.json,application/zip,application/json" hidden>
+      <button id="project-save" type="button" disabled title="Enregistrer l’archive .iwg (Ctrl+S)">Enregistrer .iwg</button>
+      <button id="project-export" type="button" disabled title="Exporter le paquet DCC (.zip)">Exporter DCC ↓</button>
+     </div>
+    </div>
+    <div class="topbar-center">
      <div class="project-workflows">
       <div class="project-mode-switch" role="group" aria-label="Mode de travail">
        <button id="project-mode-step" type="button" aria-pressed="true" aria-controls="project-events">Pas à pas</button>
        <button id="project-mode-pipeline" type="button" aria-pressed="false" aria-controls="project-events">Pipeline</button>
       </div>
-      <button id="project-run-pipeline" class="primary" type="button" hidden>Exécuter toute la recette</button>
-      <button id="project-download-recipe" type="button" hidden>Exporter la recette JSON</button>
+      <button id="project-run-pipeline" class="primary compact-primary" type="button" hidden>Exécuter</button>
+      <button id="project-download-recipe" type="button" hidden title="Télécharger la recette JSON">Recette JSON</button>
      </div>
-    </header>
-    <div class="project-toolbar">
-     <div class="project-views" role="group" aria-label="Vue du terrain">
-      <button type="button" data-project-view="map" aria-pressed="true">Carte</button>
-      <button type="button" data-project-view="3d" aria-pressed="false">Relief 3D</button>
-      <button type="button" data-project-view="caves" aria-pressed="false">Cavités et racines</button>
-      <button type="button" data-project-view="voxels" aria-pressed="false">Voxels</button>
-      <button type="button" data-project-view="section" aria-pressed="false">Coupe</button>
-     </div>
-     <div class="project-view-controls">
-      <button type="button" id="project-review-open" aria-haspopup="dialog">Vues et captures</button>
-      <button type="button" id="project-frame-brush">Cadrer le geste</button>
-      <label class="project-layer-label" for="project-layer">Couche<select id="project-layer">
-       <option value="relief">Relief</option><option value="soil">Matériaux</option><option value="water">Eau libre</option><option value="water_table">Nappe phréatique</option><option value="snow">Neige / Glace (m)</option><option value="slope">Pente (°)</option><option value="insolation">Ensoleillement</option><option value="rain">Pluie</option><option value="ash">Cendres</option><option value="sculpt">Érosion et dépôt</option>
-       <option value="flowers">Floraison · couverture (%)</option><option value="herbs">Herbacées · couverture (%)</option><option value="beach_sand">Sable de plage · épaisseur (m)</option>
-       <option value="roots">Racines · épaisseur (m)</option><option value="mycelium">Mycélium · épaisseur (m)</option>
-       <option value="field_mask">Aperçu filtre d’influence</option>
-      </select></label>
-      <label class="project-clip-label" id="project-clip-wrap" hidden>Coupe Z <input id="project-clip-z" type="range" min="-100" max="100" step="2" value="100"></label>
-      <label class="project-preview-label"><input id="project-preview" type="checkbox"> Aperçu rapide</label>
+     <div class="project-history" role="group" aria-label="Historique du projet">
+      <select id="project-branch-select" aria-label="Branche d’historique"><option value="main">main</option></select>
+      <button id="project-branch-new" type="button" title="Créer une branche d’historique" aria-label="Créer une branche">⑂</button>
+      <button id="project-undo" type="button" title="Annuler (Ctrl+Z)" aria-label="Annuler" disabled>↶</button>
+      <button id="project-redo" type="button" title="Rétablir (Ctrl+Y)" aria-label="Rétablir" disabled>↷</button>
      </div>
     </div>
-    <div class="plate project-plate">
-     <canvas id="project-map" aria-label="Carte interactive du projet orientée au nord" title="Molette pour zoomer · bouton du milieu ou Alt + glisser pour déplacer · F pour cadrer le geste" tabindex="0"></canvas>
-     <canvas id="project-orbit" aria-label="Vue orbitale 3D du terrain" tabindex="0" hidden></canvas>
-     <canvas id="project-cut" aria-label="Coupe ouest–est du terrain, des vides et des dépôts" width="1200" height="470" hidden></canvas>
-     <button type="button" class="section-fit" id="project-section-fit" hidden>Ajuster l’altitude de la coupe</button>
-     <div id="project-map-nav" class="map-nav" role="group" aria-label="Navigation sur la carte">
-      <button type="button" id="project-map-pan" aria-pressed="false" title="Déplacer la carte par glissement ou avec les flèches">Déplacer</button>
-      <button type="button" id="project-map-out" aria-label="Dézoomer" title="Dézoomer (−)">−</button>
-      <button type="button" id="project-map-fit" title="Recentrer toute la carte (Origine)">Tout cadrer</button>
-      <button type="button" id="project-map-in" aria-label="Zoomer" title="Zoomer (+)">+</button>
+    <div class="topbar-right">
+     <output id="project-size" class="project-size"></output>
+     <div class="dock-toggles" role="group" aria-label="Panneaux de l’atelier">
+      <button id="toggle-left-dock" type="button" aria-pressed="true" title="Afficher/masquer l’explorateur (Ctrl+B)">◧</button>
+      <button id="toggle-bottom-dock" type="button" aria-pressed="true" title="Afficher/masquer la chronologie (Ctrl+J)">◫</button>
+      <button id="toggle-right-dock" type="button" aria-pressed="true" title="Afficher/masquer l’inspecteur (Ctrl+I)">◨</button>
      </div>
-     <div class="project-map-note" id="project-orbit-status" role="status" hidden></div>
+     <button id="project-theme-toggle" type="button" aria-pressed="false" title="Changer de thème">☾ Sombre</button>
+     <button id="project-shortcuts-open" type="button" title="Raccourcis clavier (?)">?</button>
     </div>
-    <div class="project-timeline">
-     <div class="project-transport" role="group" aria-label="Lecture simulation">
-      <button type="button" id="project-play" aria-pressed="false" title="Lecture / Pause">▶</button>
-      <button type="button" id="project-step-1" title="Avancer de 1 cycle">+1</button>
-      <button type="button" id="project-step-5" title="Avancer de 5 cycles">+5</button>
+   </header>
+
+   <div class="studio-body">
+    <nav class="studio-rail project-tabs" role="group" aria-label="Outils du projet">
+     <button type="button" data-project-tab="events" aria-controls="project-events" aria-pressed="true" title="Séquence et gestes">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h9M4 15h12M15 8l3 2-3 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Séquence</span>
+     </button>
+     <button type="button" data-project-tab="influences" aria-controls="project-influences" aria-pressed="false" title="Influences markoviennes et rigs">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M7 6v3M3 10h14M13 10v3M3 14h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="6" r="1.8" fill="currentColor"/><circle cx="13" cy="10" r="1.8" fill="currentColor"/><circle cx="9" cy="14" r="1.8" fill="currentColor"/></svg>
+      <span>Influences</span>
+     </button>
+     <button type="button" data-project-tab="masks" aria-controls="project-masks" aria-pressed="false" title="Masques de protection et d’influence">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5l3 3-8.2 8.2-3.8.8.8-3.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 17h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Masques</span>
+     </button>
+     <button type="button" data-project-tab="terrain" aria-controls="project-terrain" aria-pressed="false" title="Substrat, grille, voxels et matériaux">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 14.5l5-7 3.5 4.2 2.5-3.2 4 6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span>Terrain</span>
+     </button>
+     <button type="button" data-project-tab="scenes" aria-controls="project-scenes" aria-pressed="false" title="Scènes de référence et études">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="11" y="4" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="11" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="11" y="11" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      <span>Scènes</span>
+     </button>
+    </nav>
+
+    <aside class="studio-outliner" aria-label="Explorateur du projet">
+     <section class="project-panel" id="project-events" aria-label="Événements">
+      <div class="project-panel-heading">
+       <h2>Séquence</h2>
+       <button id="project-new-event" type="button">Nouveau geste</button>
+      </div>
+      <ol id="project-steps" class="project-steps" aria-label="Événements et cycles" aria-describedby="project-audition-help"></ol>
+      <p class="project-help" id="project-audition-help">Décochez une opération pour rejouer le cycle affiché sans son effet.</p>
+      <details id="project-motif-panel" class="project-disclosure">
+       <summary>Placer un motif</summary>
+       <form id="project-motif-form" class="project-form">
+        <label>Motif<select name="motif" required></select></label>
+        <p id="project-motif-trace" class="project-help"></p>
+        <label>Charger un motif JSON<input id="project-motif-file" type="file" accept=".json,application/json"></label>
+        <div class="pair">
+         <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" step="1" value="0" required></label>
+         <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" step="1" value="0" required></label>
+        </div>
+        <button id="project-motif-probe" type="button">Utiliser le point mesuré</button>
+        <div class="pair">
+         <label>Rayon (m)<input name="radius" type="number" min="120" max="1100" step="1" value="550" required></label>
+         <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0" required></label>
+        </div>
+        <div class="pair">
+         <label>Intensité relative<input name="intensity" type="number" min="0.25" max="1.25" step="any" value="1" required></label>
+         <label>Durée relative<input name="duration" type="number" min="0.25" max="1" step="any" value="1" required></label>
+        </div>
+        <button id="project-motif-append" type="submit" disabled>Appliquer le motif au cycle affiché</button>
+       </form>
+      </details>
+     </section>
+
+     <section class="project-panel" id="project-influences" aria-label="Influences concurrentes" hidden>
+      <div class="project-panel-heading">
+       <h2>Influences</h2>
+       <button id="project-influence-new" type="button">Nouvelle</button>
+      </div>
+      <div class="project-rig-bar">
+       <label>Rig prédéfini<select id="project-rig-select"><option value="">Choisir un rig…</option></select></label>
+       <button id="project-rig-apply" type="button" disabled>Appliquer</button>
+      </div>
+      <output id="project-influence-diagnostics" class="project-diagnostics" hidden></output>
+      <ol id="project-influence-list" class="influence-lanes" aria-label="Voies d’influences concurrentes"></ol>
+     </section>
+
+     <section class="project-panel" id="project-masks" aria-labelledby="project-mask-heading" hidden>
+      <h2 id="project-mask-heading">Masques de terrain</h2>
+      <div class="project-form">
+       <label>Masque <select id="project-mask-kind"><option value="protection">Protection de la matière</option><option value="influence">Influence des processus</option></select></label>
+       <label>Outil <select id="project-mask-tool"><option value="paint">Pinceau</option><option value="erase">Gomme</option><option value="features">Sélection par relief</option></select></label>
+      </div>
+      <button id="project-mask-clear" type="button">Réinitialiser ce masque</button>
+      <form id="project-mask-import" class="project-form">
+       <label>Masque externe en niveaux de gris<input name="file" type="file" accept=".exr,.png" aria-describedby="project-mask-format" required></label>
+       <p class="project-help" id="project-mask-format"></p>
+       <button name="apply" type="submit">Remplacer le masque par cette image</button>
+      </form>
+     </section>
+
+     <section class="project-panel" id="project-terrain" aria-label="Terrain" hidden>
+      <h2>Substrat et échelle</h2>
+      <form id="project-terrain-form" class="project-form">
+       <label>Graine<input name="seed" type="number" min="0" max="2147483647" step="1" required></label>
+       <label>Substrat<select name="substrate"><option value="0">Fond marin</option><option value="1">Plateau côtier</option><option value="2">Terrasses fluviales</option><option value="3">Plaine vierge</option><option value="4">Plateau stratifié</option></select></label>
+       <div class="pair">
+        <label>Largeur (pts)<input name="width" type="number" min="17" max="513" step="1" required></label>
+        <label>Hauteur (pts)<input name="height" type="number" min="17" max="513" step="1" required></label>
+       </div>
+       <div class="pair">
+        <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" required></label>
+        <label>Niveau marin (m)<input name="sea_level" type="number" min="-32768" max="32768" step="any" placeholder="Sans mer"></label>
+        <label>Plancher d’érosion (m)<input name="floor" type="number" min="-32768" max="32768" step="any" placeholder="Auto"></label>
+        <label>Horizon total (cycles)<input name="total_cycles" type="number" min="0" max="512" step="1" placeholder="Auto"></label>
+       </div>
+       <button class="primary" type="submit">Appliquer au terrain</button>
+       <button id="project-remove-height" type="button" hidden>Revenir au substrat généré</button>
+      </form>
+      <details class="project-disclosure">
+       <summary>Importer une carte d’altitude</summary>
+       <form id="project-height-form" class="project-form">
+        <label>Fichier EXR ou PNG 16 bits<input name="file" type="file" accept=".exr,.png,image/png,image/x-exr" required></label>
+        <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" value="4" required></label>
+        <div class="pair">
+         <label>Altitude min. (m)<input name="min_height" type="number" step="any" placeholder="PNG"></label>
+         <label>Altitude max. (m)<input name="max_height" type="number" step="any" placeholder="PNG"></label>
+        </div>
+        <p class="project-help">Renseignez les deux altitudes pour un PNG. Les valeurs d’un EXR sont lues en mètres.</p>
+        <button type="submit">Importer le relief</button>
+       </form>
+      </details>
+     </section>
+
+     <section class="project-panel" id="project-scenes" aria-labelledby="project-scenes-heading" hidden>
+      <div class="project-panel-heading">
+       <h2 id="project-scenes-heading">Scènes de référence</h2>
+       <button id="project-reset-scene" type="button" disabled title="Rétablir la scène d’origine">Rétablir</button>
+      </div>
+      <div id="project-scene-list" class="project-scene-list"></div>
+     </section>
+    </aside>
+
+    <div class="studio-splitter" data-split="left" role="separator" aria-orientation="vertical" title="Redimensionner le panneau gauche (double-clic pour réinitialiser)"></div>
+
+    <article class="studio-center project-stage" aria-label="Terrain du projet">
+     <div class="project-toolbar">
+      <div class="project-views" role="group" aria-label="Vue du terrain">
+       <button type="button" data-project-view="map" aria-pressed="true" title="Carte 2D (1)">Carte</button>
+       <button type="button" data-project-view="3d" aria-pressed="false" title="Relief 3D (2)">Relief 3D</button>
+       <button type="button" data-project-view="caves" aria-pressed="false" title="Cavités et racines (3)">Cavités et racines</button>
+       <button type="button" data-project-view="voxels" aria-pressed="false" title="Voxels (4)">Voxels</button>
+       <button type="button" data-project-view="section" aria-pressed="false" title="Coupe géologique (5)">Coupe</button>
+      </div>
+      <div class="project-view-controls">
+       <label class="project-layer-label" for="project-layer">Couche<select id="project-layer">
+        <option value="relief">Relief</option><option value="soil">Matériaux</option><option value="water">Eau libre</option><option value="water_table">Nappe phréatique</option><option value="snow">Neige / Glace (m)</option><option value="slope">Pente (°)</option><option value="insolation">Ensoleillement</option><option value="rain">Pluie</option><option value="ash">Cendres</option><option value="sculpt">Érosion et dépôt</option>
+        <option value="flowers">Floraison · couverture (%)</option><option value="herbs">Herbacées · couverture (%)</option><option value="beach_sand">Sable de plage · épaisseur (m)</option>
+        <option value="roots">Racines · épaisseur (m)</option><option value="mycelium">Mycélium · épaisseur (m)</option>
+        <option value="field_mask">Aperçu filtre d’influence</option>
+       </select></label>
+       <label class="project-clip-label" id="project-clip-wrap" hidden>Coupe Z <input id="project-clip-z" type="range" min="-100" max="100" step="2" value="100"></label>
+       <label class="project-preview-label"><input id="project-preview" type="checkbox"> Aperçu rapide</label>
+       <button type="button" id="project-frame-brush" title="Cadrer le geste (F)">Cadrer</button>
+       <button type="button" id="project-review-open" aria-haspopup="dialog">Vues et captures</button>
+      </div>
      </div>
-     <label for="project-playhead">Chronologie</label>
-     <input id="project-playhead" type="range" min="0" max="0" step="1" value="0" disabled>
-     <output id="project-cycle" for="project-playhead">0 / 0</output>
+
+     <div class="plate project-plate">
+      <canvas id="project-map" aria-label="Carte interactive du projet orientée au nord" title="Molette pour zoomer · bouton du milieu ou Alt + glisser pour déplacer · F pour cadrer le geste" tabindex="0"></canvas>
+      <canvas id="project-orbit" aria-label="Vue orbitale 3D du terrain" tabindex="0" hidden></canvas>
+      <canvas id="project-cut" aria-label="Coupe ouest–est du terrain, des vides et des dépôts" width="1200" height="470" hidden></canvas>
+      <div class="viewport-hud" id="project-viewport-hud" aria-hidden="true"></div>
+      <button type="button" class="section-fit" id="project-section-fit" hidden>Ajuster l’altitude de la coupe</button>
+      <div id="project-map-nav" class="map-nav" role="group" aria-label="Navigation sur la carte">
+       <button type="button" id="project-map-pan" aria-pressed="false" title="Déplacer la carte par glissement ou avec les flèches">Déplacer</button>
+       <button type="button" id="project-map-out" aria-label="Dézoomer" title="Dézoomer (−)">−</button>
+       <button type="button" id="project-map-fit" title="Recentrer toute la carte (Origine)">Tout cadrer</button>
+       <button type="button" id="project-map-in" aria-label="Zoomer" title="Zoomer (+)">+</button>
+      </div>
+      <div class="project-map-note" id="project-orbit-status" role="status" hidden></div>
+     </div>
+
+     <div class="studio-splitter studio-splitter-h" data-split="bottom" role="separator" aria-orientation="horizontal" title="Redimensionner la chronologie (double-clic pour réinitialiser)"></div>
+
+     <section class="studio-bottom-dock" aria-label="Chronologie et séquenceur">
+      <div class="project-timeline">
+       <div class="project-transport" role="group" aria-label="Lecture simulation">
+        <button type="button" id="project-step-start" title="Revenir au cycle 0">⏮</button>
+        <button type="button" id="project-step-back" title="Reculer de 1 cycle ([)">−1</button>
+        <button type="button" id="project-play" aria-pressed="false" title="Lecture / Pause (Espace)">▶</button>
+        <button type="button" id="project-step-1" title="Avancer de 1 cycle (])">+1</button>
+        <button type="button" id="project-step-5" title="Avancer de 5 cycles (Shift+])">+5</button>
+       </div>
+       <label class="sr-only" for="project-playhead">Chronologie</label>
+       <input id="project-playhead" type="range" min="0" max="0" step="1" value="0" disabled>
+       <output id="project-cycle" for="project-playhead">0 / 0</output>
+       <form id="project-compare-form" class="project-compare">
+        <label>Depuis<input name="start" type="number" min="0" max="512" step="1" value="0" required></label>
+        <button type="submit">Comparer</button>
+       </form>
+       <label class="compact-dcc-select">DCC
+        <select id="project-export-geometry" aria-label="Contenu de l’export DCC">
+         <option value="all">EXR + maillages</option>
+         <option value="vegetation">EXR + végétation</option>
+         <option value="none">EXR seul</option>
+        </select>
+       </label>
+      </div>
+      <div id="project-sequencer" class="studio-sequencer" aria-label="Pistes temporelles"></div>
+     </section>
+    </article>
+
+    <div class="studio-splitter" data-split="right" role="separator" aria-orientation="vertical" title="Redimensionner l’inspecteur (double-clic pour réinitialiser)"></div>
+
+    <aside class="studio-inspector" aria-label="Inspecteur de propriétés">
+     <div class="inspector-header">
+      <span id="project-inspector-title">Inspecteur · Séquence</span>
+     </div>
+     <div class="inspector-scroll">
+      <div class="inspector-pane" data-inspector-tab="events">
+       <form id="project-event-form" class="project-form">
+        <details open class="insp-group">
+         <summary>Processus</summary>
+         <div class="insp-body">
+          <label>Processus<select name="kind" required></select></label>
+          <p class="project-help" id="project-event-help"></p>
+          <div class="art-brush" id="project-art" hidden>
+           <label hidden>Pente maximale des routes (%)<input name="max_road_grade_pct" type="number" min="1" max="40" step="any" placeholder="16"></label>
+           <canvas width="172" height="90" aria-label="Aperçu de la forme du pinceau"></canvas>
+           <label>Forme<select name="art_form"></select></label>
+           <label hidden>Racines plongeantes initiales<input name="root_axes" type="number" min="1" max="12" step="1" placeholder="Selon la graine"></label>
+           <label hidden>Longueur minimale des rameaux (m)<input name="twig_length_m" type="number" min="0.01" max="2400" step="any" placeholder="Selon la hauteur"></label>
+           <label hidden>Rayon de détail local (m)<input name="twig_radius" type="number" min="0.01" max="32768" step="any" placeholder="Toute la couronne"></label>
+           <div hidden data-twig-center>Centre depuis le pied de l’arbre (m)
+             <label>X local<input name="twig_x" type="number" min="-32768" max="32768" step="any" value="0"></label>
+             <label>Hauteur<input name="twig_y" type="number" min="-32768" max="32768" step="any" value="0"></label>
+             <label>Z local<input name="twig_z" type="number" min="-32768" max="32768" step="any" value="0"></label>
+           </div>
+           <label hidden>Graine du spécimen<input name="specimen_seed" type="number" min="0" max="2147483647" step="1" placeholder="Selon le lieu"></label>
+           <label data-tree-height hidden>Hauteur adulte visée (m)<input name="tree_height" type="number" min="4" max="2400" step="any" placeholder="Automatique"></label>
+           <label><span data-scale-label>Envergure (×)</span><input name="art_spread" type="number" min="0.5" max="1.8" step="any" value="1" required></label>
+           <label class="art-flowering"><input name="flowering" type="checkbox"> Floraison rose</label>
+          </div>
+          <button id="project-brush" type="button" aria-pressed="false" aria-describedby="project-brush-hint" aria-controls="project-map">Pinceau sur la carte (B)</button>
+          <p class="project-help" id="project-brush-hint" hidden>Un clic applique ce processus à cet endroit, au cycle affiché.</p>
+          <div class="pair project-event-labels">
+           <label>Nom <input name="caption" maxlength="80" type="text"></label>
+           <label>Chapitre <input name="chapter" maxlength="80" type="text"></label>
+          </div>
+          <div class="pair">
+           <div id="project-passage-fields">
+            <label>Durée (cycles)<input name="cycles" type="number" min="1" max="256" step="1" value="6"></label>
+           </div>
+           <div id="project-weather-fields" hidden>
+            <label>Cycle d’application<input name="cycle" type="number" min="0" max="512" step="1" value="0"></label>
+           </div>
+           <label>Intensité<input name="strength" type="number" min="0.1" max="8" step="any" value="1" required></label>
+          </div>
+         </div>
+        </details>
+
+        <details open class="insp-group">
+         <summary>Position &amp; Emprise</summary>
+         <div class="insp-body">
+          <div id="project-located-fields">
+           <div class="pair">
+            <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" value="0" step="1"></label>
+            <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" value="0" step="1"></label>
+            <label>Rayon (m)<input name="radius" type="number" min="0" max="1600" step="1" value="240"></label>
+            <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0"></label>
+           </div>
+           <button id="project-place" class="project-place" type="button" aria-pressed="false">Placer sur la carte</button>
+          </div>
+          <label>Maille locale (m)<input name="resolution_m" type="number" min="0.001" max="64" step="any" placeholder="Automatique"></label>
+          <div id="project-excavation-fields" hidden>
+           <div class="pair">
+            <label>Arrivée X (m)<input name="end_x" type="number" min="-10032832" max="10032832" step="1" value="160"></label>
+            <label>Arrivée Z (m)<input name="end_z" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
+           </div>
+           <button id="project-place-end" class="project-place" type="button" aria-pressed="false">Placer l’arrivée sur la carte</button>
+           <label>Profondeur (m)<input name="depth" type="number" min="0.01" max="2048" step="any" value="10"></label>
+          </div>
+         </div>
+        </details>
+
+        <button class="primary" id="project-event-submit" type="submit">Appliquer au terrain affiché</button>
+       </form>
+       <output id="project-event-budget" class="project-help project-event-budget" hidden></output>
+      </div>
+
+      <div class="inspector-pane" data-inspector-tab="influences" hidden>
+       <form id="project-influence-form" class="project-form">
+        <input name="id" type="hidden">
+        <details open class="insp-group">
+         <summary>Identité &amp; Timing</summary>
+         <div class="insp-body">
+          <label>Processus<select name="kind" required></select></label>
+          <label>Nom<input name="caption" maxlength="80" type="text" placeholder="Ex. Pluie orographique ouest"></label>
+          <div class="pair">
+           <label>Début (cycle)<input name="start_tick" type="number" min="0" max="512" step="1" value="0" required></label>
+           <label>Fin (cycle)<input name="end_tick" type="number" min="0" max="512" step="1" value="12" required></label>
+           <label>Cadence<input name="cadence" type="number" min="1" max="512" step="1" value="1" required></label>
+           <label>Ordre phase<input name="phase_order" type="number" min="-100" max="100" step="1" placeholder="Auto"></label>
+          </div>
+          <div class="pair">
+           <label>Priorité (0–1)<input name="priority" type="number" min="0" max="1" step="0.05" value="1" required></label>
+           <label>Intensité<input name="strength" type="number" min="0.05" max="8" step="any" value="1.5" required></label>
+          </div>
+         </div>
+        </details>
+
+        <details open class="insp-group">
+         <summary>Emprise spatiale</summary>
+         <div class="insp-body">
+          <div class="pair">
+           <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
+           <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
+           <label>Rayon (m)<input name="radius" type="number" min="0" max="1600" step="1" value="160"></label>
+           <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0"></label>
+          </div>
+          <label>Maille locale (m)<input name="resolution_m" type="number" min="0.05" max="64" step="any" placeholder="Auto"></label>
+         </div>
+        </details>
+
+        <details open class="insp-group">
+         <summary>Paramètres physiques</summary>
+         <div class="insp-body">
+          <div class="pair">
+           <label data-kind-scope="orographic_rain">Biais vapeur<input name="bias" type="number" min="-1" max="2" step="0.05" value="0"></label>
+           <label data-kind-scope="rock_collapse">Portée voûte (m)<input name="max_span" type="number" min="1" max="512" step="1" value="12"></label>
+           <label data-kind-scope="spring drain">Évaporation (0–1)<input name="evaporation" type="number" min="0" max="1" step="0.05" value="0.05"></label>
+           <label data-kind-scope="snow glacier">Limite neige (m)<input name="snowline_m" type="number" min="-32768" max="32768" step="5" value="80"></label>
+           <label data-kind-scope="dam wall glacier">Hauteur (m)<input name="height_m" type="number" min="0.5" max="500" step="any" placeholder="Auto"></label>
+           <label data-kind-scope="quarry excavate">Profondeur (m)<input name="depth" type="number" min="0.2" max="200" step="any" placeholder="Auto"></label>
+           <label data-kind-scope="scatter">Habillage<select name="prop_kind"><option value="auto">Automatique</option><option value="boulder">Blocs d’éboulis</option><option value="deadwood">Bois mort</option><option value="reed">Roseaux / berges</option><option value="outcrop">Affleurements</option></select></label>
+           <label data-kind-scope="forest flowers mycelium landmark building dune scatter">Forme<select name="form"><option value="natural">Naturelle</option><option value="windswept">Port en drapeau</option><option value="weeping">Pleurant</option><option value="bell">Cloche</option><option value="shelves">Consoles</option><option value="glade">Clairière</option><option value="avenue">Allée</option><option value="ribbon">Ruban</option><option value="ring">Anneau</option><option value="crescent">Croissant</option><option value="bars">Bancs</option><option value="vineyard">Vignoble</option></select></label>
+           <label data-kind-scope="forest flowers mycelium landmark dune">Envergure<input name="spread" type="number" min="0.5" max="1.8" step="0.05" value="1"></label>
+          </div>
+         </div>
+        </details>
+
+        <details open class="insp-group">
+         <summary>Filtre sur champ dérivé</summary>
+         <div class="insp-body">
+          <fieldset class="project-form" aria-label="Filtre sur champ dérivé">
+           <label>Champ dérivé<select name="field_name"></select></label>
+           <div class="pair">
+            <label>Min<input name="field_min" type="number" step="any" placeholder="—"></label>
+            <label>Max<input name="field_max" type="number" step="any" placeholder="—"></label>
+            <label>Fondu<input name="field_feather" type="number" min="0" step="any" placeholder="0"></label>
+           </div>
+           <div class="pair">
+            <label class="inline-check"><input name="field_invert" type="checkbox"> Inverser</label>
+            <label class="inline-check"><input name="field_frozen" type="checkbox"> Figer au cycle initial</label>
+           </div>
+          </fieldset>
+          <button id="project-influence-copy-mask" type="button">Copier le masque d’influence peint</button>
+         </div>
+        </details>
+
+        <div class="project-form-actions">
+         <button class="primary" type="submit">Enregistrer l’influence</button>
+         <button id="project-influence-clear" type="button">Réinitialiser</button>
+        </div>
+       </form>
+      </div>
+
+      <div class="inspector-pane" data-inspector-tab="masks" hidden>
+       <div id="project-mask-brush" class="project-mask-fields">
+        <label class="project-mask-radius" for="project-mask-radius">Rayon du pinceau <output id="project-mask-radius-label" for="project-mask-radius">60 m</output></label>
+        <input id="project-mask-radius" type="range" min="4" max="300" step="1" value="60">
+        <div id="project-mask-stamp" class="pair" hidden>
+         <label>Intensité (%)<input type="number" id="project-mask-strength" min="1" max="100" step="1" value="100" required></label>
+         <label>Bord doux (%)<input type="number" id="project-mask-softness" min="0" max="100" step="1" value="40" required></label>
+        </div>
+       </div>
+       <p class="project-help" id="project-stroke-help">Tracez sur la carte pour peindre le masque sélectionné.</p>
+       <form id="project-mask-features" class="project-form" hidden>
+        <div class="pair">
+         <label>Altitude min. (m)<input name="heightMin" type="number" step="any" value="0" placeholder="Sans limite"></label>
+         <label>Altitude max. (m)<input name="heightMax" type="number" step="any" placeholder="Sans limite"></label>
+         <label>Pente min. (°)<input name="slopeMin" type="number" min="0" max="90" step="any" placeholder="0"></label>
+         <label>Pente max. (°)<input name="slopeMax" type="number" min="0" max="90" step="any" placeholder="90"></label>
+        </div>
+        <fieldset class="pair" data-feathers aria-label="Transitions" hidden>
+         <label>Transition d’altitude (m)<input name="heightFeather" type="number" min="0" step="any" value="0"></label>
+         <label>Transition de pente (°)<input name="slopeFeather" type="number" min="0" max="90" step="any" value="0"></label>
+        </fieldset>
+        <label class="inline-check"><input name="invert" type="checkbox"> Inverser la sélection</label>
+        <label>Combiner avec le masque<select name="combine">
+         <option value="replace">Remplacer</option><option value="union">Ajouter la sélection</option>
+         <option value="exclude">Soustraire la sélection</option><option value="intersect">Garder l’intersection</option>
+        </select></label>
+        <output class="project-help" aria-live="polite"></output>
+        <button name="sample" type="button" hidden>Calculer à pleine résolution</button>
+        <button name="apply" type="submit" class="primary" disabled>Appliquer le masque au projet</button>
+       </form>
+      </div>
+
+      <div class="inspector-pane" data-inspector-tab="terrain" hidden>
+       <details class="project-disclosure insp-group">
+        <summary>Sculpter une coupe de voxels</summary>
+        <div class="insp-body">
+         <form class="project-form" id="project-voxel-form">
+          <div class="pair"><label>Centre X (m)<input name="cx" type="number" step="any" value="0" required></label>
+          <label>Altitude Y (m)<input name="cy" type="number" step="any" value="0" required></label></div>
+          <div class="pair"><label>Coupe à Z (m)<input name="cz" type="number" step="any" value="0" required></label>
+          <label>Pas du voxel (m)<input name="step" type="number" step="any" value="2" required></label></div>
+          <div class="project-form-actions"><button type="submit">Lire la coupe</button>
+          <button name="probe" type="button">Centrer sur la sonde</button></div>
+          <button name="orbit" type="button">Voir le bloc en 3D</button>
+          <div class="pair"><label>Matière du pinceau<select name="material"></select></label>
+          <label>Côté du cube (voxels)<input type="number" name="diameter" min="1" max="31" value="3" required></label></div>
+          <label>Peindre dans un bloc existant<select name="octant_depth">
+           <option value="">Nouveau bloc</option>
+          </select></label>
+          <p class="project-help">Au cycle 0, cliquez dans la coupe pour peindre le substrat. Choisissez Air pour creuser ou Eau pour remplir une cavité.</p>
+          <canvas width="161" height="101" hidden aria-label="Coupe verticale X/Y des matériaux"></canvas>
+          <output aria-live="polite"></output>
+         </form>
+        </div>
+       </details>
+       <details open class="project-disclosure insp-group">
+        <summary>Propriétés des matériaux</summary>
+        <div class="insp-body">
+         <form id="project-material-form" class="project-form">
+          <label>Matériau<select name="material" required></select></label>
+          <div class="pair">
+           <label>Cohésion<input name="cohesion" type="number" min="0" max="1" step="any" required></label>
+           <label>Altérabilité<input name="weathering" type="number" min="0" max="4" step="any" required></label>
+          </div>
+          <div class="project-form-actions">
+           <button type="submit">Appliquer</button>
+           <button id="project-material-default" type="button">Rétablir</button>
+          </div>
+         </form>
+        </div>
+       </details>
+      </div>
+
+      <div class="inspector-pane" data-inspector-tab="scenes" hidden>
+       <div class="insp-group open-card">
+        <div class="insp-card-title">État de l’atelier</div>
+        <div id="project-scene-summary" class="scene-summary"></div>
+       </div>
+      </div>
+     </div>
+    </aside>
+   </div>
+
+   <footer class="studio-statusbar">
+    <div class="project-job" aria-label="Calcul du terrain">
+     <span class="status-dot" id="project-status-dot" aria-hidden="true"></span>
+     <span id="project-status" role="status" aria-live="polite"></span>
+     <button id="project-cancel" type="button" hidden>Annuler</button>
     </div>
-    <footer class="project-inspector">
-     <form id="project-compare-form" class="project-compare">
-      <label>Depuis le cycle<input name="start" type="number" min="0" max="512" step="1" value="0" required></label>
-      <button type="submit">Comparer</button>
-     </form>
-     <label>Contenu de l’export DCC<select id="project-export-geometry">
-      <option value="all">EXR et tous les maillages</option>
-      <option value="vegetation">EXR et végétation</option>
-      <option value="none">EXR uniquement</option>
-     </select></label>
+    <div class="statusbar-right">
      <output id="project-probe" class="project-probe">Sélectionnez un point sur la carte.</output>
      <button id="project-refuge-cut" type="button" aria-controls="project-cut" hidden>Cadrer l’abri en coupe</button>
-    </footer>
-    <div class="project-job" aria-label="Calcul du terrain">
-     <span id="project-status" role="status" aria-live="polite"></span>
-     <button id="project-cancel" type="button" hidden>Annuler le calcul</button>
     </div>
-   </article>
-  </main>
+   </footer>
+  </div>
+
   <dialog id="project-review-dialog" class="review-dialog" aria-labelledby="project-review-title">
    <header><h2 id="project-review-title">Vues et captures</h2><button type="button" id="project-review-close">Fermer</button></header>
    <div class="review-tools">
@@ -412,6 +529,20 @@
    </section>
    <output id="project-review-status" role="status"></output>
    <button id="project-review-sample" type="button" hidden>Calculer ce cycle à pleine résolution</button>
+  </dialog>
+
+  <dialog id="project-shortcuts-dialog" class="review-dialog shortcuts-dialog" aria-labelledby="project-shortcuts-title">
+   <header><h2 id="project-shortcuts-title">Raccourcis de l’atelier</h2><button type="button" id="project-shortcuts-close">Fermer</button></header>
+   <div class="shortcuts-grid">
+    <div class="shortcut-row"><kbd>Espace</kbd><span>Lecture / Pause de la simulation</span></div>
+    <div class="shortcut-row"><kbd>[</kbd> / <kbd>]</kbd><span>Reculer / Avancer d’un cycle (<kbd>Shift</kbd> pour ±5)</span></div>
+    <div class="shortcut-row"><kbd>1</kbd> – <kbd>5</kbd><span>Basculer Carte, 3D, Cavités, Voxels, Coupe</span></div>
+    <div class="shortcut-row"><kbd>F</kbd><span>Cadrer l’opération sélectionnée</span></div>
+    <div class="shortcut-row"><kbd>B</kbd><span>Armer le pinceau sur la carte</span></div>
+    <div class="shortcut-row"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd><span>Annuler / Rétablir</span></div>
+    <div class="shortcut-row"><kbd>Ctrl</kbd>+<kbd>S</kbd><span>Enregistrer le projet (.iwg)</span></div>
+    <div class="shortcut-row"><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>I</kbd> / <kbd>J</kbd><span>Afficher/masquer Explorateur, Inspecteur, Chronologie</span></div>
+   </div>
   </dialog>
  </body>
 </html>

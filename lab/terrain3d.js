@@ -924,7 +924,7 @@ export function createTerrainViewport(canvas) {
 
     gl.enable(gl.DEPTH_TEST);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.clearColor(0.89, 0.90, 0.85, 1);
+    gl.clearColor(0.085, 0.10, 0.125, 1);
   }
 
   function cameraOffset(aspect) {
@@ -948,6 +948,9 @@ export function createTerrainViewport(canvas) {
       canvas.width = width;
       canvas.height = height;
     }
+    const lightTheme = typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light";
+    if (lightTheme) gl.clearColor(0.86, 0.88, 0.84, 1);
+    else gl.clearColor(0.085, 0.10, 0.125, 1);
     if (!ground) {
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
