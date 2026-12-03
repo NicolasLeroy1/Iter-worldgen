@@ -10,8 +10,6 @@ static func binary() -> String:
 
 static func fail(message: String) -> Dictionary:
 	push_error("Iter Worldgen: " + message)
-	var tree := Engine.get_main_loop() as SceneTree
-	if tree: tree.call_deferred("quit", 1)
 	return {}
 
 static func request(command: String, payload: Dictionary) -> Dictionary:
@@ -36,3 +34,10 @@ static func request(command: String, payload: Dictionary) -> Dictionary:
 
 static func field(result: Dictionary, key: String) -> PackedFloat32Array:
 	return Marshalls.base64_to_raw(result[key]).to_float32_array()
+
+## X-fastest material IDs. The origin array holds world-space floats, including
+## georeferenced coordinates where a single-precision Vector3 would lose detail.
+static func voxel_tile(project: Dictionary, origin: Array, size: Vector3i, pitch: float, cycles := -1) -> PackedByteArray:
+	var result := request("project-tile", {"project":project, "cycles":cycles,
+		"window":{"origin":origin, "size":[size.x,size.y,size.z], "pitch":pitch}})
+	return Marshalls.base64_to_raw(result.voxels) if result.has("voxels") else PackedByteArray()
