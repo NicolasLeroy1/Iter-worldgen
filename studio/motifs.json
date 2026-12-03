@@ -80,5 +80,15 @@
       {"kind":"karst","caption":"La source creuse le lit de craie","along":-0.18,"across":0,"reach":0.56,"turn":62,"cycles":32,"strength":5.6},
       {"kind":"flood","caption":"La fonte remplit les dépressions","along":-0.20,"across":0,"reach":0.39,"turn":0,"cycles":16,"strength":1.8}
     ]
+  },
+  {
+    "id": "opal-court", "title": "La cour d’opale", "palette": "crepuscule", "substrate": 1,
+    "event": "Au pied de la colline, la forêt s’ouvre autour des cloches. Les herbes fleurissent à la lisière de cette enceinte.",
+    "trace": "Placer la cour sur une terre émergée. Un cercle de fleurs souligne le vide laissé entre les champignons et les arbres.",
+    "steps": [
+      {"kind":"giant_mushroom","form":"bell","spread":1.55,"caption":"Le carillon d’opale","along":-0.44,"across":0.16,"reach":0.16,"turn":25,"cycles":24,"strength":5.3},
+      {"kind":"forest","form":"glade","spread":1.4,"caption":"La forêt garde la clairière","along":-0.44,"across":0.16,"reach":0.46,"turn":0,"cycles":25,"strength":2.1},
+      {"kind":"herbs","form":"ring","flowering":true,"spread":0.9,"caption":"La ronde des pétales","along":-0.44,"across":0.16,"reach":0.37,"turn":0,"cycles":18,"strength":3}
+    ]
   }
 ]

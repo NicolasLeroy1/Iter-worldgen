@@ -9,7 +9,7 @@ def serve(host):
     except ImportError as exc:
         raise RuntimeError("Install the project's requirements.txt for MCP") from exc
 
-    server = FastMCP("Iter Worldgen", instructions="Compose an event to obtain editable passes. Inspect or render the recipe at selected cycles.")
+    server = FastMCP("Iter Worldgen", instructions="Compose an event to obtain editable passes. Inspect, compare or render a recipe or a complete authoring project at selected cycles.")
 
     @server.tool()
     def worldgen_catalog() -> dict:
@@ -37,7 +37,7 @@ def serve(host):
     @server.tool()
     def worldgen_inspect(recipe: dict, cycles: int = -1, focus: int = -1,
                          probes: list[list[float]] | None = None) -> dict:
-        """Replay a recipe. Measure emerged area, peak, transport budgets and up to 32 [x,z] points."""
+        """Replay a recipe or project. Measure emerged area, peak, transport budgets and up to 32 [x,z] points."""
         return inspect(host.fields(recipe, focus, cycles), probes or [])
 
     @server.tool()
@@ -45,5 +45,30 @@ def serve(host):
                        azimuth: int = 35, exaggeration: float = 2.4) -> Image:
         """Return the measured landscape as a PNG. Choose lichen, crepuscule or porcelaine."""
         return Image(data=host.plate(recipe, focus, cycles, palette, azimuth, exaggeration), format="png")
+
+    @server.tool()
+    def worldgen_influences_catalog() -> dict:
+        """Describe concurrent Markovian influence scheduling, derived field masks, and coupled physics processes."""
+        return {
+            "derived_fields": [
+                "elevation", "slope", "water_depth", "moisture", "habitat",
+                "canopy_shade", "soil_thickness", "lava_thickness", "regolith",
+            ],
+            "coupled_kinds": ["orographic_rain", "coastal_drift", "rock_collapse", "rain", "ash", "excavate"],
+            "schedule_fields": {
+                "start_tick": "Inclusive cycle start (0..512)",
+                "end_tick": "Exclusive cycle end (start_tick..512)",
+                "cadence": "Step interval in cycles (>=1)",
+                "phase_order": "Intra-tick execution priority (lower runs first; defaults by physical regime)",
+                "priority": "Spatial blending weight 0.0..1.0",
+                "field_mask": "{field, min?, max?, feather?, invert?, frozen?}",
+            },
+            "sea_level": "Set recipe.sea_level to null for inland/dry basins or float metres (default 0.0).",
+        }
+
+    @server.tool()
+    def worldgen_project_step(project: dict, cycles: int = -1, probes: list[list[float]] | None = None) -> dict:
+        """Evaluate a revision 1 or 2 project (including concurrent influences) and inspect influence diagnostics."""
+        return inspect(host.fields(project, -1, cycles), probes or [])
 
     server.run(transport="stdio")

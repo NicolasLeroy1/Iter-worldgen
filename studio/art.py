@@ -14,8 +14,18 @@ def number(value, low, high, name, integral=False):
     return int(value) if integral else value
 
 
-LOCAL = {"vent", "ward", "resonance", "fault", "karst", "flood", "convergence", "rift", "transform", "roots", "mycelium"}
+WORLD_LIMIT = 10_000_000 + 513 * 64
+MAX_MOTIF_OFFSET = math.ceil(2 * WORLD_LIMIT * math.sqrt(2) / 120)
+
+LOCAL = {"vent", "ward", "resonance", "fault", "karst", "flood", "convergence", "rift",
+         "transform", "roots", "mycelium", "giant_tree", "giant_mushroom", "forest", "herbs",
+         "beach", "building", "town", "port", "ruin", "farm", "road", "crystal", "dune", "succession"}
 KINDS = LOCAL | {"wind", "talus", "runoff"}
+FORMS = {"giant_tree": ("windswept", "weeping"), "giant_mushroom": ("bell", "shelves"),
+         "forest": ("glade", "avenue"), "herbs": ("ribbon", "ring"), "beach": ("crescent", "bars"),
+         "building": ("cottage", "tower", "mill", "market", "storehouse", "workshop", "farmstead", "fishery", "refuge"),
+         "farm": ("vineyard",)}
+ART_FIELDS = ("muted", "resolution_m", "max_road_grade_pct", "form", "spread", "flowering", "height_m", "root_axes", "twig_length_m", "specimen_seed", "twig_focus")
 SUBSTRATES = ["Fond marin", "Côte à promontoires", "Terrasses fluviales"]
 
 
@@ -28,12 +38,52 @@ def words(value, limit, field):
 def validate_pass(op):
     if not isinstance(op, dict) or not isinstance(op.get("kind"), str) or op["kind"] not in KINDS:
         raise ValueError("Unknown terrain process")
+    if not isinstance(op.get("muted", False), bool):
+        raise ValueError("Muted must be a boolean")
     if op.get("caption", "") != "":
         words(op["caption"], 80, "caption")
-    for field, low, high in (("x", -32768, 32768), ("z", -32768, 32768), ("cycles", 1, 48),
+    for field, low, high in (("x", -WORLD_LIMIT, WORLD_LIMIT), ("z", -WORLD_LIMIT, WORLD_LIMIT), ("cycles", 1, 48),
                              ("radius", 0, 1600), ("bearing", 0, 359)):
         number(op.get(field), low, high, field, True)
     number(op.get("strength"), 0.1, 8, "strength")
+    if "max_road_grade_pct" in op:
+        if op["kind"] not in ("road", "town", "port", "building", "farm"):
+            raise ValueError("A maximum road grade requires a road or settlement process")
+        number(op["max_road_grade_pct"], 1, 40, "maximum road grade (%)")
+    if "resolution_m" in op:
+        value = op["resolution_m"]
+        if type(value) not in (int,float) or not math.isfinite(value) or value <= 0:
+            raise ValueError("Local resolution must be positive and finite")
+    form = op.get("form", "natural")
+    if form != "natural" and form not in FORMS.get(op["kind"], ()):
+        raise ValueError(f"Unknown form for {op['kind']}")
+    if "root_axes" in op:
+        if op["kind"] != "giant_tree":
+            raise ValueError("Only giant trees have descending root axes")
+        number(op["root_axes"], 1, 12, "descending root axes", True)
+    for key, low, high, integer in [("twig_length_m", 0.01, 2400, False), ("specimen_seed", 0, 2147483647, True)]:
+        if key in op:
+            if op["kind"] != "giant_tree" and not (key == "specimen_seed" and op["kind"] == "giant_mushroom"):
+                raise ValueError(f"{key} requires a supported landmark")
+            number(op[key], low, high, key, integer)
+    if "twig_focus" in op:
+        focus = op["twig_focus"]
+        if ("twig_length_m" not in op or not isinstance(focus, dict)
+                or set(focus) != {"radius_m","center_m"} or not isinstance(focus["center_m"], list)
+                or len(focus["center_m"]) != 3):
+            raise ValueError("Twig detail needs a length, a local XYZ centre and a radius")
+        number(focus["radius_m"], 0.01, 32768, "detail radius")
+        for value in focus["center_m"]:
+            number(value, -32768, 32768, "detail centre")
+    if "height_m" in op:
+        if op["kind"] not in ("giant_tree", "giant_mushroom"):
+            raise ValueError("Target height requires a landmark tree or mushroom")
+        number(op["height_m"], 4, 2400, "tree target height")
+    spread = number(op.get("spread", 1), 0.5, 1.8, "spread")
+    if spread != 1 and (op["kind"] not in FORMS or op["kind"] in ("building", "farm")):
+        raise ValueError("Spread requires a planting or beach pass")
+    if not isinstance(op.get("flowering", False), bool) or (op.get("flowering") and op["kind"] != "herbs"):
+        raise ValueError("Flowering requires a herb pass")
     if op["radius"] < 40 and (op["radius"] or op["kind"] in LOCAL):
         raise ValueError("Local footprints need a radius of at least 40 m")
 
@@ -60,14 +110,15 @@ def capture(passes, title, event, trace, x=0, z=0, radius=550, bearing=0, palett
         motif["steps"].append(dict(kind=op["kind"], caption=op.get("caption", ""),
                                    along=dx*sine-dz*cosine, across=dx*cosine+dz*sine,
                                    reach=op["radius"]/radius, turn=op["bearing"]-bearing,
-                                   cycles=op["cycles"], strength=op["strength"]))
+                                   cycles=op["cycles"], strength=op["strength"],
+                                   **{key: op[key] for key in ART_FIELDS if key in op}))
     if sum(op["cycles"] for op in passes) > 128:
         raise ValueError("A sequence can contain up to 128 cycles")
     return motif
 
 
 def placement(x, z, radius, bearing):
-    return (number(x, -32768, 32768, "x", True), number(z, -32768, 32768, "z", True),
+    return (number(x, -WORLD_LIMIT, WORLD_LIMIT, "x", True), number(z, -WORLD_LIMIT, WORLD_LIMIT, "z", True),
             number(radius, 120, 1100, "radius", True), number(bearing, 0, 359, "bearing", True))
 
 
@@ -99,8 +150,8 @@ def compose(motif, variation=824719, x=None, z=None, radius=None, bearing=None, 
     for step in sequence(motif.get("steps")):
         if not isinstance(step, dict):
             raise ValueError("Each motif step must be an object")
-        along = number(step.get("along"), -100, 100, "along")
-        across = number(step.get("across"), -100, 100, "across")
+        along = number(step.get("along"), -MAX_MOTIF_OFFSET, MAX_MOTIF_OFFSET, "along")
+        across = number(step.get("across"), -MAX_MOTIF_OFFSET, MAX_MOTIF_OFFSET, "across")
         reach = number(step.get("reach"), 0, 14, "reach")
         heading = number(step.get("turn"), -359, 359, "turn", True)
         cycles = number(step.get("cycles"), 1, 48, "cycles", True)
@@ -109,6 +160,7 @@ def compose(motif, variation=824719, x=None, z=None, radius=None, bearing=None, 
                   strength=strength*intensity, x=round(x+radius*(along*east+across*north)),
                   z=round(z+radius*(-along*north+across*east)), radius=round(radius*reach),
                   bearing=(bearing+heading) % 360)
+        op.update({key: step[key] for key in ART_FIELDS if key in step})
         if step.get("caption", "") != "":
             op["caption"] = words(step["caption"], 80, "caption")
         validate_pass(op)
@@ -132,6 +184,7 @@ BUILTIN_MODELS = [
 
 for model in BUILTIN_MODELS:
     width, height, pitch = (193, 129, 12) if model["id"] == "workbench" else (193, 193, 32)
+    model["coordinate_limit"] = WORLD_LIMIT
     model["native_volume"] = True
     model["operations"] = sorted(KINDS)
     model["recipe"].update(width=width, height=height, pitch=pitch)

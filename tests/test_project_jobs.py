@@ -23,12 +23,13 @@ def encoded(array):
 
 
 class PreviewTests(unittest.TestCase):
-    def test_substrate_and_masks_share_sample_coordinates(self):
+    def test_preview_registers_height_centres_and_conserves_mask_footprints(self):
         document = project(513)
         samples = np.arange(513 * 513, dtype="<f4").reshape(513, 513)
-        mask = (samples % 251).astype("u1")
+        mask = np.zeros(samples.shape,dtype="u1")
+        mask[:, 33] = 255
         document["substrate"] = {"origin": [80, -1100], "elevation": encoded(samples)}
-        document["masks"] = {"protection": encoded(mask)}
+        document["masks"] = {"protection": encoded(mask), "influence": encoded(mask)}
 
         preview, reduced = preview_project(document)
 
@@ -37,7 +38,11 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(preview["recipe"]["pitch"], 16)
         self.assertEqual(preview["substrate"]["origin"], [74, -1106])
         self.assertEqual(preview["substrate"]["elevation"], encoded(samples[::4, ::4]))
-        self.assertEqual(preview["masks"]["protection"], encoded(mask[::4, ::4]))
+        expected = np.zeros((129,129),dtype="u1")
+        expected[:,8] = 255
+        self.assertEqual(preview["masks"]["protection"], encoded(expected))
+        expected[:,8] = 64
+        self.assertEqual(preview["masks"]["influence"], encoded(expected))
         self.assertEqual(document["recipe"]["width"], 513)
 
 

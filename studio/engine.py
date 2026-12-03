@@ -9,6 +9,7 @@ import sys
 from threading import Lock
 
 from .art import BUILTIN_MODELS, PALETTES, catalog, number
+from .project import FORMAT, MAX_ARCHIVE_BYTES, MAX_CYCLES, read_terrain, terrain_document
 from .survey import compare, plate
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -71,7 +72,7 @@ class Host:
         return result.stdout
 
     def export(self, recipe, focus, out, cycles=-1):
-        content = json.loads(Path(recipe).read_text(encoding="utf-8")) if recipe else None
+        content = read_terrain(Path(recipe)) if recipe else None
         Path(out).write_bytes(gzip.decompress(self.encoded_fields(content, focus, cycles)))
 
     def sample(self, encoded, focus, cycles):
@@ -83,9 +84,15 @@ class Host:
     def cached_sample(self, encoded, focus, cycles, stamp):
         recipe = json.loads(encoded)
         command = [self.binary, "sample"]
-        if self.local_model and recipe.get("model") == self.local_model["id"]:
+        request = dict(recipe=recipe, focus=focus, cycles=cycles, backend=self.backend)
+        if recipe.get("format") == FORMAT:
+            if focus != -1:
+                raise ValueError("Project replay requires whole-terrain focus (-1)")
+            command = [self.binary, "project-sample"]
+            request = dict(project=recipe, cycles=cycles)
+        elif self.local_model and recipe.get("model") == self.local_model["id"]:
             command = [sys.executable, self.provider] if self.provider.suffix == ".py" else [self.provider]
-        result = self.invoke(command, dict(recipe=recipe, focus=focus, cycles=cycles, backend=self.backend))
+        result = self.invoke(command, request)
         return gzip.compress(result, compresslevel=3, mtime=0)
 
     def fields(self, recipe, focus=-1, cycles=-1):
@@ -94,24 +101,37 @@ class Host:
     def encoded_fields(self, recipe, focus=-1, cycles=-1):
         if type(focus) is not int or not -1 <= focus <= 2147483647:
             raise ValueError("Invalid region index")
-        if type(cycles) is not int or not -1 <= cycles <= 128:
+        if type(cycles) is not int or not -1 <= cycles <= MAX_CYCLES:
             raise ValueError("Invalid cycle count")
         if recipe is None:
             recipe = BUILTIN_MODELS[0]["recipe"]
-        if not isinstance(recipe, dict):
-            raise ValueError("Expected a terrain recipe")
-        recipe = recipe.get("recipe", recipe)
-        if not isinstance(recipe, dict):
-            raise ValueError("Expected a terrain recipe")
-        encoded = json.dumps(recipe, sort_keys=True, allow_nan=False)
-        if len(encoded.encode()) > 32768:
-            raise ValueError("Recipe exceeds 32 KiB")
+        _, encoded = self.prepare_document(recipe)
         return self.sample(encoded, focus, cycles)
 
+    @staticmethod
+    def prepare_document(value):
+        document = terrain_document(value)
+        encoded = json.dumps(document, sort_keys=True, allow_nan=False, separators=(",", ":"))
+        if document.get("format") == FORMAT:
+            if len(encoded.encode()) > MAX_ARCHIVE_BYTES:
+                raise ValueError("Project exceeds 32 MiB")
+        elif len(encoded.encode()) > 32768:
+            raise ValueError("Recipe exceeds 32 KiB")
+        return document, encoded
+
+    def volume(self, recipe, **settings):
+        document, _ = self.prepare_document(recipe)
+        if document.get("format") == FORMAT:
+            request = dict(settings, project=document)
+        else:
+            request = dict(settings, recipe=document, backend=self.backend)
+        with self.lock:
+            return self.invoke([self.binary, "volume"], request)
+
     def compare(self, recipe, start=0, end=-1, focus=-1, include_field=False):
-        if type(start) is not int or not 0 <= start <= 128:
-            raise ValueError("Start cycle must be between 0 and 128")
-        if type(end) is not int or end != -1 and not start <= end <= 128:
+        if type(start) is not int or not 0 <= start <= MAX_CYCLES:
+            raise ValueError(f"Start cycle must be between 0 and {MAX_CYCLES}")
+        if type(end) is not int or end != -1 and not start <= end <= MAX_CYCLES:
             raise ValueError("End cycle must follow the start (or -1 for the end)")
         if type(include_field) is not bool:
             raise ValueError("include_field must be a boolean")
