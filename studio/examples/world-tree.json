@@ -1,0 +1,24 @@
+{
+  "format":"iter-worldgen-scene", "revision":1, "id":"world-tree",
+  "title":"L’Arbre-Monde", "description":"Un arbre millénaire prend racine sur la crête d’un estuaire de quatre kilomètres. Ses contreforts soulèvent la voûte d’une galerie de basalte.",
+  "surface":"coastal-estuary", "extent_m":4000,
+  "compare":{"start":0,"end":44}, "probe":[-437,469],
+  "view":{"cycles":-1,"focus":-1,"layer":"relief","bookmarks":[
+    {"name":"La couronne depuis l’estuaire","mode":"3d","cycle":44,"layer":"relief","point":[-437,469],
+     "camera":{"target":[-437,800,469],"yaw":2.65,"tilt":0.18,"distance":2450}},
+    {"name":"Les racines sous la crête","mode":"caves","cycle":44,"layer":"relief","point":[-437,469],
+     "camera":{"target":[-437,200,469],"yaw":2.65,"tilt":0.08,"distance":3450}},
+    {"name":"La voûte avant la croissance","mode":"section","cycle":0,"layer":"relief","point":[-437,469]}
+  ]},
+  "voxel_bricks":[
+    {"origin":[-555,48,420],"pitch":4,"size":[64,12,24],"runs":[[18432,7]]},
+    {"origin":[-554.5,57.5,450.5],"pitch":2.25,"size":[112,10,14],"runs":[[15680,0]]},
+    {"origin":[-1040,-312,136],"pitch":8,"size":[126,2,84],"runs":[[21168,6]]},
+    {"origin":[-1040,-608,136],"pitch":8,"size":[126,2,84],"runs":[[21168,7]]},
+    {"origin":[-1040,-1120,136],"pitch":8,"size":[126,2,84],"runs":[[21168,6]]}
+  ],
+  "recipe":{"model":"workbench","revision":1,"variation":31857,"substrate":2,"passes":[
+    {"kind":"giant_tree","height_m":1050,"root_axes":6,"spread":1.5,"caption":"Les racines soulèvent la crête","cycles":44,"strength":7.5,"x":-437,"z":469,"radius":1300,"bearing":27}
+  ]},
+  "events":[]
+}

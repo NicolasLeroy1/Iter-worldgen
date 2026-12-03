@@ -1,0 +1,22 @@
+{
+  "format": "iter-worldgen-scene",
+  "revision": 1,
+  "id": "living-shore",
+  "title": "Le rivage des géants",
+  "description": "Un arbre prend racine sur la rive de l’estuaire. Des champignons déploient leurs chapeaux, un bois gagne la terrasse et le sable s’accumule sur l’estran.",
+  "surface": "coastal-estuary",
+  "compare": {"start": 0, "end": 92},
+  "probe": [200, -92],
+  "view": {"cycles": -1, "focus": -1, "layer": "relief"},
+  "recipe": {
+    "model": "workbench", "revision": 1, "variation": 31857, "substrate": 1,
+    "passes": [
+      {"kind":"giant_tree","caption":"Le grand arbre de la rive","cycles":24,"strength":7,"x":200,"z":-92,"radius":150,"bearing":28},
+      {"kind":"giant_mushroom","caption":"La clairière aux champignons","cycles":18,"strength":5,"x":304,"z":-100,"radius":100,"bearing":60},
+      {"kind":"forest","caption":"Les semis gagnent la terrasse","cycles":20,"strength":1.8,"x":244,"z":46,"radius":126,"bearing":78},
+      {"kind":"herbs","caption":"La prairie sous les branches","cycles":18,"strength":2,"x":242,"z":-50,"radius":215,"bearing":64},
+      {"kind":"beach","caption":"Les apports de sable","cycles":12,"strength":2,"x":240,"z":-208,"radius":165,"bearing":0}
+    ]
+  },
+  "events": []
+}

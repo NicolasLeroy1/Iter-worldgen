@@ -1,0 +1,24 @@
+{
+  "format": "iter-worldgen-scene",
+  "revision": 1,
+  "id": "amber-gate",
+  "title": "La porte d’ambre",
+  "description": "Un saule d’or garde la crête. Depuis la grève, un ruban de fleurs se glisse entre les deux lisières et remonte jusqu’à ses branches. Les cloches d’opale marquent le passage sur la rive est.",
+  "surface": "coastal-estuary",
+  "compare": {"start": 10, "end": 113},
+  "probe": [200, -32],
+  "view": {"cycles": -1, "focus": -1, "layer": "relief"},
+  "recipe": {
+    "model": "workbench", "revision": 1, "variation": 31857, "substrate": 1,
+    "passes": [
+      {"kind":"convergence","caption":"Le seuil se soulève","cycles":10,"strength":4.5,"x":200,"z":-49,"radius":92,"bearing":90},
+      {"kind":"giant_tree","form":"weeping","spread":1.35,"caption":"Le gardien d’ambre","cycles":25,"strength":7,"x":200,"z":-32,"radius":78,"bearing":30},
+      {"kind":"giant_tree","form":"windswept","spread":1.35,"caption":"Le témoin du vent","cycles":14,"strength":4,"x":130,"z":-91,"radius":58,"bearing":112},
+      {"kind":"giant_mushroom","form":"bell","spread":1.25,"caption":"Les cloches de la rive","cycles":18,"strength":5,"x":268,"z":-108,"radius":66,"bearing":250},
+      {"kind":"forest","form":"avenue","spread":1.45,"caption":"Les deux lisières","cycles":22,"strength":4,"x":200,"z":-110,"radius":83,"bearing":178},
+      {"kind":"herbs","form":"ribbon","spread":1.1,"flowering":true,"caption":"Le chemin des pétales","cycles":16,"strength":4,"x":200,"z":-105,"radius":92,"bearing":178},
+      {"kind":"beach","form":"crescent","spread":1.4,"caption":"Le croissant de la grève","cycles":8,"strength":3,"x":202,"z":-182,"radius":78,"bearing":345}
+    ]
+  },
+  "events": []
+}

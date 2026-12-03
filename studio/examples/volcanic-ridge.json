@@ -1,4 +1,6 @@
 {
+  "format": "iter-worldgen-scene",
+  "revision": 1,
   "id": "volcanic-ridge",
   "title": "Les deux coulées",
   "description": "Deux fissures voisines ouvrent successivement. La seconde coulée rencontre le relief de la première. Les pluies tardives remanient leurs abords.",

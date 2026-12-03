@@ -1,4 +1,6 @@
 {
+  "format": "iter-worldgen-scene",
+  "revision": 1,
   "id": "tectonic-grove",
   "title": "Le bois du rift",
   "description": "Un fossé tectonique s’ouvre entre deux épaulements. Des racines épaisses soulèvent la première rive. Un mycélium en réseau colonise la seconde.",

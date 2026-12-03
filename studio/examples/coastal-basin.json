@@ -1,4 +1,6 @@
 {
+  "format": "iter-worldgen-scene",
+  "revision": 1,
   "id": "coastal-basin",
   "title": "Le bassin côtier",
   "description": "Une faille décale un estuaire. La crue remplit le chenal et le ruissellement remanie les berges autour d’une terrasse protégée.",

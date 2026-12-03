@@ -3,60 +3,12 @@
 import argparse
 import base64
 import json
-import subprocess
-import sys
+import struct
 import time
-from array import array
 from pathlib import Path
 
-from .scenes import GRID_SIZES, SCENE_IDS, load_scene
-
-
-def _float_field(survey, key):
-    values = array("f")
-    values.frombytes(base64.b64decode(survey[key], validate=True))
-    if sys.byteorder != "little":
-        values.byteswap()
-    return values
-
-
-def _require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-class Session:
-    def __init__(self, binary):
-        self.binary = str(binary)
-        self.process = None
-
-    def __enter__(self):
-        self.process = subprocess.Popen(
-            [self.binary, "project-stream"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-        )
-        return self
-
-    def __exit__(self, *_):
-        self.process.stdin.close()
-        try:
-            self.process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
-        self.process.stdout.close()
-
-    def run(self, project, cycles=-1):
-        request = {"project": project, "cycles": cycles}
-        self.process.stdin.write(json.dumps(request, separators=(",", ":"), allow_nan=False) + "\n")
-        self.process.stdin.flush()
-        reply = self.process.stdout.readline()
-        _require(reply, "Engine closed the project stream")
-        result = json.loads(reply)
-        _require("error" not in result, result.get("error", "Simulation failed"))
-        survey = result["survey"]
-        _require(survey["width"] == project["recipe"]["width"], "Wrong survey width")
-        return survey
+from .scene_checks import Session, _cavities, _float_field, _require
+from .scenes import GRID_SIZES, SCENE_FILES, load_scene
 
 
 def _coast(session, project):
@@ -101,15 +53,6 @@ def _volcano(session, project):
     incised = sum(a - b > 0.1 for a, b in zip(second, weathered))
     _require(incised, "Runoff did not visibly incise the volcanic site")
     return {"rerouted_fraction": round(moved_fraction, 3), "incised_cells": incised}
-
-
-def _cavities(survey):
-    sections = iter(_float_field(survey, "sections"))
-    caves = {}
-    for i, surface, bottom, top, material_id in zip(sections, sections, sections, sections, sections):
-        if material_id == -1 and top - bottom > 1 and surface - top > 1:
-            caves.setdefault(int(i), []).append((bottom, top))
-    return caves
 
 
 def _cave(session, project):
@@ -161,21 +104,87 @@ def _grove(session, project):
             "max_mycelium_heave_m": round(max(fungus), 2)}
 
 
-CHECKS = {"coastal-basin": _coast, "volcanic-ridge": _volcano, "karst-passage": _cave,
-          "tectonic-grove": _grove}
+def _living_shore(session, project):
+    sapling = session.run(project, 2)["plants"][0]
+    mature = session.run(project, 24)["plants"][0]
+    final = session.run(project)
+    trees = [plant for plant in final["plants"] if plant["species"] == "tree"]
+    caps = [plant for plant in final["plants"] if plant["species"] == "mushroom"]
+    _require(sapling["stage"] == 0 and mature["stage"] == 2 and
+             mature["height"] > 4 * sapling["height"] and mature["radius"] > 4 * sapling["radius"],
+             "Expected the planted giant to grow a taller trunk and a broader crown")
+    _require(len(trees) > 10 and len(caps) > 1, "Expected a forest stand and a fruiting cluster")
+    _require(max(_float_field(final, "herbs")) > 0.3 and max(_float_field(final, "beach_sand")) > 0.1,
+             "Expected measurable ground cover and shore deposition")
+    budgets = {b["kind"]: b for b in final["budgets"]}
+    return {"trees": len(trees), "mushrooms": len(caps), "giant_tree_m": round(mature["height"], 2),
+            "max_cap_height_m": round(max(p["height"] for p in caps), 2),
+            "herb_cover_m2": round(budgets["herbs"]["cover_gain_m2"]),
+            "sand_supplied_m3": round(budgets["beach"]["added_m3"])}
+
+
+def _amber_gate(session, project):
+    final = session.run(project)
+    trees = {p.get("form"): p for p in final["plants"] if p["species"] == "tree"}
+    _require(trees["weeping"]["height"] > trees["windswept"]["height"] > 10, "Lost the two landmark silhouettes")
+    _require(sum(p.get("form") == "bell" for p in final["plants"]) > 1, "Missing opal bells")
+    budget = {b["kind"]: b for b in final["budgets"]}
+    _require(budget["forest"]["plants_established"] >= 4, "Missing avenue trees")
+    blooms = _float_field(final, "flowers")
+    _require(max(blooms) > .3 and budget["beach"]["added_m3"] > 0, "Missing flowers or sand")
+    return {"willow_height_m": round(trees["weeping"]["height"], 1),
+            "avenue_trees": budget["forest"]["plants_established"],
+            "flower_cover_m2": round(sum(blooms) * final["pitch"]**2)}
+
+
+def _world_tree(session, project):
+    early = session.run(project, 3)["plants"][0]
+    final = session.run(project)
+    tree = final["plants"][0]
+    count = len(base64.b64decode(tree["joints"])) // 28
+    uplift = max(_float_field(final, "roots"))
+    _require(early["height"] < 250 and tree["height"] > 900 and count > 500, "The tree did not develop a regional crown")
+    _require(uplift > 30, "The root system failed to heave the substrate")
+    _require(early["descending_axes"] == tree["descending_axes"] == 6 and
+             0 < early["root_depth"] < tree["root_depth"] and tree["root_depth"] > 500,
+             "The descending roots did not develop alongside the crown")
+    return {"height_m": round(tree["height"],1), "joints": count, "descending_axes":tree["descending_axes"], "depth_m":round(tree["root_depth"],1), "max_root_heave_m": round(uplift,1)}
+
+
+def _stacked_caves(session, project):
+    def storage(survey):
+        bands = struct.iter_unpack("<8f", base64.b64decode(survey["water_detail"], validate=True))
+        lower = sum((x1-x0)*(z1-z0)*(top-floor) for _, x0, z0, x1, z1, floor, top, sky in bands
+                    if not sky and floor < 40)
+        _require(abs(survey["cave_water_m3"] - 160) < 1e-5, "Water escaped the two roofed cisterns")
+        return lower
+
+    initial = storage(session.run(project, 0))
+    early = storage(session.run(project, 1))
+    drained = session.run(project, 16)
+    lower = storage(drained)
+    _require(abs(initial - 32) < 1e-4 and abs(early - initial) < .001 and lower > initial + 1,
+             "The cisterns must stay separate until growing roots breach their septum")
+    return {"lower_initial_m3": round(initial, 3), "lower_after_breach_m3": round(lower, 3),
+            "root_depth_m": round(drained["plants"][0]["root_depth"], 2)}
+
+
+CHECKS = {"stacked-caves": _stacked_caves, "world-tree": _world_tree,"coastal-basin": _coast, "volcanic-ridge": _volcano, "karst-passage": _cave,
+          "tectonic-grove": _grove, "living-shore": _living_shore, "amber-gate": _amber_gate}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=Path(".build/release/iter-worldgen"))
-    parser.add_argument("--size", type=int, choices=GRID_SIZES, default=513)
-    parser.add_argument("--scene", choices=SCENE_IDS, action="append", dest="scenes")
+    parser.add_argument("--size", type=int, choices=GRID_SIZES, default=513,
+                        help="samples per side for scene recipes; fixed projects keep their authored dimensions")
+    parser.add_argument("--scene", choices=SCENE_FILES, action="append", dest="scenes")
     args = parser.parse_args(argv)
     if not args.engine.is_file():
         parser.error(f"Build the native engine first or specify --engine. Missing {args.engine}")
     binary = args.engine.resolve()
     reports = []
-    for scene in args.scenes or SCENE_IDS:
+    for scene in args.scenes or SCENE_FILES:
         project = load_scene(scene, size=args.size)
         with Session(binary) as session:
             start = time.perf_counter()
@@ -183,7 +192,7 @@ def main(argv=None):
             elapsed = time.perf_counter() - start
             metrics = CHECKS[scene](session, project)
         reports.append({
-            "scene": scene, "size": args.size, "pitch_m": project["recipe"]["pitch"],
+            "scene": scene, "size": final["width"], "pitch_m": project["recipe"]["pitch"],
             "cycles": final["cycle"], "cold_seconds": round(elapsed, 3), **metrics,
         })
     print(json.dumps(reports, indent=2))

@@ -1,0 +1,50 @@
+{
+  "format": "iter-worldgen-project",
+  "revision": 1,
+  "recipe": {
+    "model": "workbench",
+    "revision": 1,
+    "variation": 18,
+    "width": 17,
+    "height": 17,
+    "pitch": 8,
+    "passes": [
+      {
+        "kind": "giant_tree",
+        "height_m": 160,
+        "root_axes": 6,
+        "cycles": 32,
+        "strength": 7,
+        "x": 0,
+        "z": 0,
+        "radius": 65,
+        "bearing": 0,
+        "caption": "Les racines ouvrent la craie"
+      }
+    ],
+    "title": "Les deux citernes"
+  },
+  "view": {
+    "cycles": 0,
+    "layer": "relief",
+    "gallery": {
+      "description": "Deux citernes superposées retiennent 160 m³ d’eau sous un arbre. En grandissant, ses racines fracturent la cloison et l’eau gagne la chambre inférieure.",
+      "compare": {"start": 0, "end": 16},
+      "probe": [0, 0],
+      "opening_view": "section"
+    },
+    "bookmarks": [
+      {"name": "Coupe des citernes", "mode": "section", "cycle": 0, "point": [0, 0], "layer": "relief"}
+    ]
+  },
+  "substrate": {
+    "elevation": "AABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQgAASEIAAEhCAABIQg=="
+  },
+  "voxel_bricks": [
+    {"origin":[-4,37,-4],"extent_m":8,"octree":[0,0,[0,0,255,255,0,0,255,255],[0,0,255,255,0,0,255,255],0,0,[0,0,255,255,0,0,255,255],[0,0,255,255,0,0,255,255]]},
+    {"origin":[-4,43.125,-4],"size":[8,4,8],"pitch":1,"runs":[[256,0]]},
+    {"origin":[-4,43,-4],"size":[64,1,64],"pitch":0.125,"runs":[[4096,6]]},
+    {"origin":[-4,37,-4],"size":[16,1,16],"pitch":0.5,"runs":[[256,12]]},
+    {"origin":[-4,43.125,-4],"size":[8,2,8],"pitch":1,"runs":[[128,12]]}
+  ]
+}

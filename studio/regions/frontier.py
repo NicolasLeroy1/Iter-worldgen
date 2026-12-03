@@ -1,0 +1,88 @@
+"""Medieval frontier studies driven by coastal transport, succession and rock weathering."""
+
+CASES = (
+    {
+        "id": "dune-pilgrimage",
+        "title": "The pilgrim road under sand",
+        "story": "In autumn, pilgrims follow the firm strip behind the strand. By spring, sand has covered the old way and the first travellers must find another crossing.",
+        "terrain": {"substrate": 1, "variation": 21719},
+        "gestures": (
+            dict(kind="beach", cycles=12, strength=4, x=0, z=0, radius=520, bearing=205,
+                 chapter="Replenish the strand before winter"),
+            dict(kind="building", cycles=10, strength=2, x=0, z=420, radius=90, bearing=0,
+                 chapter="Establish a pilgrim shelter behind the strand"),
+            dict(kind="road", cycles=16, strength=3, x=300, z=450, radius=540, bearing=90,
+                 chapter="Wear the road to the shelter"),
+            dict(kind="dune", cycles=22, strength=5, x=0, z=0, radius=680, bearing=165,
+                 chapter="Drive a winter wind inland"),
+        ),
+        "question": "Does the wind leave a recognisable advancing front with a sheltered side that a traveller could follow?",
+        "ambitions": (
+            ("sand-migration", "A dune crest advances across the route and leaves a slip face and a lee deposit."),
+            ("routes", "Pilgrims abandon the buried stretch and wear a connected detour around it."),
+        ),
+    },
+    {
+        "id": "coppice-border",
+        "title": "The abandoned charcoal coppice",
+        "story": "For generations the border hamlet burned charcoal from the surrounding coppice. After the burners fled, ground cover spread over the clearing and fungi fruited at its edge.",
+        "terrain": {"substrate": 2, "variation": 43751},
+        "gestures": (
+            dict(kind="forest", cycles=16, strength=3, x=320, z=192, radius=350, bearing=45,
+                 form="glade", chapter="Establish the woodland around its clearing"),
+            dict(kind="town", cycles=14, strength=2, x=320, z=192, radius=115, bearing=45,
+                 chapter="Establish the burners’ hamlet in the clearing"),
+            dict(kind="ruin", cycles=10, strength=2, x=320, z=192, radius=110, bearing=0,
+                 chapter="Abandon the burners’ houses"),
+            dict(kind="succession", cycles=22, strength=3, x=320, z=192, radius=315, bearing=45,
+                 chapter="Let seed trees recolonise the abandoned clearing"),
+            dict(kind="giant_mushroom", cycles=14, strength=2, x=496, z=192, radius=140, bearing=20,
+                 form="shelves", chapter="Bring shelf fungi to the woodland margin"),
+        ),
+        "question": "Does the clearing still read as formerly worked ground while the woodland closes around it?",
+        "ambitions": (
+            ("succession", "Cut stools send up a new cohort. After abandonment, deadwood feeds fungi and seedlings close the clearing."),
+            ("economic-use", "Kilns draw wood from reachable coppice parcels and remain as charcoal-rich earthworks after the hamlet empties."),
+        ),
+    },
+    {
+        "id": "chalk-sanctuary",
+        "title": "Shelter under the chalk downs",
+        "story": "Water has hollowed a seam beneath the chalk downs for centuries. When the wet years breach its roof, fugitives seek shelter in the chambers behind the opening.",
+        "terrain": {"surface": "coastal-estuary", "substrate": 1, "variation": 181733},
+        "section_point": [-576, 434.9],
+        "gestures": (
+            dict(kind="karst", cycles=12, strength=2, x=-550, z=550, radius=300, bearing=140,
+                 chapter="Dissolve a seam beneath the downs"),
+            dict(kind="karst", cycles=24, strength=6, x=-550, z=550, radius=300, bearing=140,
+                 chapter="Prolong the wet spell until parts of the roof open"),
+            dict(kind="building", form="refuge", cycles=14, strength=3, x=-610, z=480, radius=300, bearing=100,
+                 chapter="Build a shelter on a dry chamber floor reachable from daylight"),
+        ),
+        "question": "Can you find the timber shelter beneath the chalk and trace a dry route from its doorway to daylight?",
+        "ambitions": (
+            ("underground-access", "A blocked entrance prompts a search for a different route with enough grade, width and headroom."),
+            ("settlement", "Inhabitants leave an inaccessible refuge and resettle when a safe chamber becomes available."),
+        ),
+    },
+    {
+        "id": "ash-vineyard",
+        "title": "Vine terraces below the vent",
+        "story": "An ash fall and a fresh lava flow mark the valley's slopes. After winter wash carries the fine earth downhill, growers seek stable benches for their first vines.",
+        "terrain": {"substrate": 2, "variation": 77611,
+                    "weather": [dict(kind="ash", x=192, z=96, radius=210, bearing=90, strength=3)]},
+        "gestures": (
+            dict(kind="vent", cycles=8, strength=3, x=224, z=128, radius=210, bearing=35,
+                 chapter="Open a fissure above the ash-covered slope"),
+            dict(kind="runoff", cycles=16, strength=3, x=260, z=128, radius=560, bearing=0,
+                 chapter="Wash loose ash down the hillside"),
+            dict(kind="farm", cycles=20, strength=3, x=368, z=128, radius=220, bearing=45,
+                 form="vineyard", chapter="Plant vine rows on the surviving benches"),
+        ),
+        "question": "Can you read the old lava, the mantle of ash and the patches where cultivation might return?",
+        "ambitions": (
+            ("agriculture", "Growers establish contour vine rows on drained, workable slopes, and soil and vine age affect each harvest."),
+            ("hydraulic-works", "Terrace walls retain the downslope soil while spillways carry excess rain to the next bench."),
+        ),
+    },
+)

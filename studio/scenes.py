@@ -1,4 +1,4 @@
-"""Editable reference terrains at a common physical scale."""
+"""Editable reference terrains, including fixed voxel projects and scalable scene recipes."""
 
 import base64
 import json
@@ -6,15 +6,26 @@ import math
 import struct
 from pathlib import Path
 
+from .art import WORLD_LIMIT
+from .project import FORMAT as PROJECT_FORMAT
+from .regions import REGIONS, region_scene
+
 SCENE_DIRECTORY = Path(__file__).with_name("examples")
-SCENE_IDS = ("coastal-basin", "volcanic-ridge", "karst-passage", "tectonic-grove")
+SCENE_FILES = {
+    filename.split(".", 1)[0]: SCENE_DIRECTORY / filename for filename in (
+        "coastal-basin.json", "volcanic-ridge.json", "karst-passage.json", "tectonic-grove.json",
+        "living-shore.json", "amber-gate.json", "world-tree.json", "stacked-caves.iwg.json",
+    )
+}
+SCENE_IDS = (*SCENE_FILES, *REGIONS)
+SCENE_FORMAT = "iter-worldgen-scene"
 GRID_SIZES = (129, 257, 513)
 
 
 def _read_scene(scene_id):
-    if scene_id not in SCENE_IDS:
-        raise KeyError(scene_id)
-    return json.loads((SCENE_DIRECTORY / f"{scene_id}.json").read_text(encoding="utf-8"))
+    if scene_id in REGIONS:
+        return region_scene(scene_id)
+    return json.loads(SCENE_FILES[scene_id].read_text(encoding="utf-8"))
 
 
 def catalog():
@@ -22,13 +33,16 @@ def catalog():
     records = []
     for scene_id in SCENE_IDS:
         scene = _read_scene(scene_id)
+        if scene.get("format") == PROJECT_FORMAT:
+            scene = {"title": scene["recipe"]["title"], **scene["view"]["gallery"]}
         records.append({
             "id": scene_id,
             "title": scene["title"],
             "description": scene["description"],
             "compare": scene["compare"],
             "probe": scene["probe"],
-            "thumbnail": f"/gallery/{scene_id}.webp",
+            **({"study": scene["study"]} if scene_id in REGIONS else {"thumbnail": f"/gallery/{scene_id}.webp"}),
+            **({"opening_view": scene["opening_view"]} if "opening_view" in scene else {}),
         })
     return records
 
@@ -59,7 +73,7 @@ def _raster_assets(scene, size, pitch):
     surface = scene.get("surface")
     protected = scene.get("protection")
     influenced = scene.get("influence")
-    centre_origin = -1024.0
+    centre_origin = -(size-1)*pitch/2
     coords = [centre_origin + i * pitch for i in range(size)]
     raster = bytearray() if surface else None
     protection = bytearray() if protected else None
@@ -69,7 +83,8 @@ def _raster_assets(scene, size, pitch):
     for z in coords:
         for x in coords:
             if raster is not None:
-                raster.extend(struct.pack("<f", _estuary_elevation(x, z)))
+                elevation = -2.0 if surface == "level-seabed" else _estuary_elevation(x, z)
+                raster.extend(struct.pack("<f", elevation))
             if protection is not None:
                 protection.append(255 if _distance(x, z, protected) <= protected["radius"] else 0)
             if influence is not None:
@@ -91,21 +106,60 @@ def _raster_assets(scene, size, pitch):
     return masks, substrate
 
 
-def load_scene(scene_id, *, size=513):
-    """Return a self-contained project. Preview sizes keep world positions fixed."""
+def load_scene(scene_id, *, size=None):
+    """Expand a scene recipe at the requested size or open a project's original registered assets."""
+    scene = _read_scene(scene_id)
+    if scene.get("format") == PROJECT_FORMAT:
+        return scene
+    if size is None:
+        size = 129 if scene_id in REGIONS else 513
+    return scene_project(scene, size)
+
+
+def is_scene(document):
+    return document.get("format") == SCENE_FORMAT or (
+        "format" not in document and {"id", "recipe", "events", "probe", "compare", "view"} <= document.keys()
+    )
+
+
+def scene_project(scene, size=513):
+    if scene.get("format", SCENE_FORMAT) != SCENE_FORMAT or type(scene.get("revision", 1)) is not int or scene.get("revision", 1) != 1:
+        raise ValueError("Unsupported reference scene revision")
+    if not isinstance(scene.get("recipe"), dict) or not isinstance(scene.get("title"), str):
+        raise ValueError("A scene requires a recipe and title")
+    if not isinstance(scene.get("events"), list) or not isinstance(scene.get("view"), dict):
+        raise ValueError("A scene requires events and view settings")
+    if scene.get("surface") not in (None, "coastal-estuary", "level-seabed"):
+        raise ValueError("Unknown reference surface")
+    for key, radii in (("protection", ["radius"]), ("influence", ["full_radius", "fade_radius"])):
+        if key not in scene:
+            continue
+        zone = scene[key]
+        if not isinstance(zone, dict) or not isinstance(zone.get("centre"), list) or len(zone["centre"]) != 2:
+            raise ValueError(f"Invalid {key} centre")
+        if not all(type(v) in (float, int) and abs(v) <= WORLD_LIMIT for v in zone["centre"]):
+            raise ValueError(f"Invalid {key} coordinates")
+        if not all(type(zone.get(r)) in (float, int) and 0 <= zone[r] <= WORLD_LIMIT for r in radii):
+            raise ValueError(f"Invalid {key} radius")
+        if key == "influence" and zone["fade_radius"] <= zone["full_radius"]:
+            raise ValueError("Influence fade radius must exceed its full radius")
     if size not in GRID_SIZES:
         raise ValueError(f"Reference scene size must be one of {GRID_SIZES}")
-    scene = _read_scene(scene_id)
-    pitch = 2048 / (size - 1)
+    extent = scene.get("extent_m", 2048)
+    if type(extent) not in (int, float) or not 512 <= extent <= 8192:
+        raise ValueError("Invalid reference extent")
+    pitch = extent / (size - 1)
     masks, substrate = _raster_assets(scene, size, pitch)
     project = {
-        "format": "iter-worldgen-project",
+        "format": PROJECT_FORMAT,
         "revision": 1,
         "recipe": dict(scene["recipe"], title=scene["title"], width=size, height=size, pitch=pitch),
         "events": scene["events"],
         "masks": masks,
         "view": scene["view"],
     }
+    if "voxel_bricks" in scene:
+        project["voxel_bricks"] = scene["voxel_bricks"]
     if substrate is not None:
         project["substrate"] = substrate
     return project
