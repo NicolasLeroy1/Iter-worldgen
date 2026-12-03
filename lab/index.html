@@ -138,6 +138,10 @@
       <h2>Influences markoviennes</h2>
       <button id="project-influence-new" type="button">Nouvelle</button>
      </div>
+     <div class="project-rig-bar">
+      <label>Rig prédéfini<select id="project-rig-select"><option value="">Choisir un rig…</option></select></label>
+      <button id="project-rig-apply" type="button" disabled>Appliquer le rig</button>
+     </div>
      <output id="project-influence-diagnostics" class="project-diagnostics" hidden></output>
      <ol id="project-influence-list" class="influence-lanes" aria-label="Voies d’influences concurrentes"></ol>
      <form id="project-influence-form" class="project-form">
@@ -155,10 +159,18 @@
        <label>Intensité<input name="strength" type="number" min="0.05" max="8" step="any" value="1.5" required></label>
        <label>Centre X (m)<input name="x" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
        <label>Centre Z (m)<input name="z" type="number" min="-10032832" max="10032832" step="1" value="0"></label>
-       <label>Rayon (m)<input name="radius" type="number" min="4" max="1600" step="1" value="160"></label>
+       <label>Rayon (m)<input name="radius" type="number" min="0" max="1600" step="1" value="160"></label>
        <label>Azimut (°)<input name="bearing" type="number" min="0" max="359" step="1" value="0"></label>
        <label>Biais vapeur<input name="bias" type="number" min="-1" max="2" step="0.05" value="0"></label>
        <label>Portée voûte (m)<input name="max_span" type="number" min="1" max="512" step="1" value="12"></label>
+       <label>Évaporation (0–1)<input name="evaporation" type="number" min="0" max="1" step="0.05" value="0.05"></label>
+       <label>Limite neige (m)<input name="snowline_m" type="number" min="-32768" max="32768" step="5" value="80"></label>
+       <label>Hauteur (m)<input name="height_m" type="number" min="0.5" max="500" step="any" placeholder="Auto"></label>
+       <label>Profondeur (m)<input name="depth" type="number" min="0.2" max="200" step="any" placeholder="Auto"></label>
+       <label>Maille locale (m)<input name="resolution_m" type="number" min="0.05" max="64" step="any" placeholder="Auto"></label>
+       <label>Habillage<select name="prop_kind"><option value="auto">Automatique</option><option value="boulder">Blocs d’éboulis</option><option value="deadwood">Bois mort</option><option value="reed">Roseaux / berges</option><option value="outcrop">Affleurements</option></select></label>
+       <label>Forme<select name="form"><option value="natural">Naturelle</option><option value="windswept">Port en drapeau</option><option value="weeping">Pleurant</option><option value="bell">Cloche</option><option value="shelves">Consoles</option><option value="glade">Clairière</option><option value="avenue">Allée</option><option value="ribbon">Ruban</option><option value="ring">Anneau</option><option value="crescent">Croissant</option><option value="bars">Bancs</option><option value="vineyard">Vignoble</option></select></label>
+       <label>Envergure<input name="spread" type="number" min="0.5" max="1.8" step="0.05" value="1"></label>
       </div>
       <fieldset class="project-form" aria-label="Filtre sur champ dérivé">
        <label>Champ dérivé<select name="field_name"></select></label>
@@ -172,6 +184,7 @@
         <label><input name="field_frozen" type="checkbox"> Figer au cycle initial</label>
        </div>
       </fieldset>
+      <button id="project-influence-copy-mask" type="button">Copier le masque d’influence peint</button>
       <div class="project-form-actions">
        <button class="primary" type="submit">Enregistrer l’influence</button>
        <button id="project-influence-clear" type="button">Réinitialiser</button>
@@ -224,7 +237,7 @@
      <h2>Substrat et échelle</h2>
      <form id="project-terrain-form" class="project-form">
       <label>Graine<input name="seed" type="number" min="0" max="2147483647" step="1" required></label>
-      <label>Substrat<select name="substrate"><option value="0">Fond marin</option><option value="1">Plateau côtier</option><option value="2">Terrasses fluviales</option></select></label>
+      <label>Substrat<select name="substrate"><option value="0">Fond marin</option><option value="1">Plateau côtier</option><option value="2">Terrasses fluviales</option><option value="3">Plaine vierge</option><option value="4">Plateau stratifié</option></select></label>
       <div class="pair">
        <label>Largeur (pts)<input name="width" type="number" min="17" max="513" step="1" required></label>
        <label>Hauteur (pts)<input name="height" type="number" min="17" max="513" step="1" required></label>
@@ -232,6 +245,8 @@
       <div class="pair">
        <label>Pas (m)<input name="pitch" type="number" min="1" max="64" step="any" required></label>
        <label>Niveau marin (m)<input name="sea_level" type="number" min="-32768" max="32768" step="any" placeholder="Sans mer"></label>
+       <label>Plancher d’érosion (m)<input name="floor" type="number" min="-32768" max="32768" step="any" placeholder="Auto"></label>
+       <label>Horizon total (cycles)<input name="total_cycles" type="number" min="0" max="512" step="1" placeholder="Auto"></label>
       </div>
       <button type="submit">Appliquer au terrain</button>
       <button id="project-remove-height" type="button" hidden>Revenir au substrat généré</button>
@@ -316,10 +331,12 @@
       <button type="button" id="project-review-open" aria-haspopup="dialog">Vues et captures</button>
       <button type="button" id="project-frame-brush">Cadrer le geste</button>
       <label class="project-layer-label" for="project-layer">Couche<select id="project-layer">
-       <option value="relief">Relief</option><option value="soil">Matériaux</option><option value="water">Eau libre</option><option value="rain">Pluie</option><option value="ash">Cendres</option><option value="sculpt">Érosion et dépôt</option>
+       <option value="relief">Relief</option><option value="soil">Matériaux</option><option value="water">Eau libre</option><option value="water_table">Nappe phréatique</option><option value="snow">Neige / Glace (m)</option><option value="slope">Pente (°)</option><option value="insolation">Ensoleillement</option><option value="rain">Pluie</option><option value="ash">Cendres</option><option value="sculpt">Érosion et dépôt</option>
        <option value="flowers">Floraison · couverture (%)</option><option value="herbs">Herbacées · couverture (%)</option><option value="beach_sand">Sable de plage · épaisseur (m)</option>
        <option value="roots">Racines · épaisseur (m)</option><option value="mycelium">Mycélium · épaisseur (m)</option>
+       <option value="field_mask">Aperçu filtre d’influence</option>
       </select></label>
+      <label class="project-clip-label" id="project-clip-wrap" hidden>Coupe Z <input id="project-clip-z" type="range" min="-100" max="100" step="2" value="100"></label>
       <label class="project-preview-label"><input id="project-preview" type="checkbox"> Aperçu rapide</label>
      </div>
     </div>
@@ -337,6 +354,11 @@
      <div class="project-map-note" id="project-orbit-status" role="status" hidden></div>
     </div>
     <div class="project-timeline">
+     <div class="project-transport" role="group" aria-label="Lecture simulation">
+      <button type="button" id="project-play" aria-pressed="false" title="Lecture / Pause">▶</button>
+      <button type="button" id="project-step-1" title="Avancer de 1 cycle">+1</button>
+      <button type="button" id="project-step-5" title="Avancer de 5 cycles">+5</button>
+     </div>
      <label for="project-playhead">Chronologie</label>
      <input id="project-playhead" type="range" min="0" max="0" step="1" value="0" disabled>
      <output id="project-cycle" for="project-playhead">0 / 0</output>

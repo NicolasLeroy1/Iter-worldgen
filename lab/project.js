@@ -241,15 +241,17 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
   const motifFields = motifForm.elements;
   const scenes = new Map();
   const motifs = new Map();
+  const rigs = new Map();
   let project, rawSurvey, survey, raster, comparison, viewport, orbitSurvey, orbitMesh, pendingViewport, currentScene;
   let activeTab = "events", activeView = "map", point = [0, 0], currentCycle = -1;
   let historyState = null, selected = null, selectedInfluence = null, placing = null, stroke, hover;
-  let renderJob, exportJob, sampleTimer, drawFrame, operationToken = 0;
+  let renderJob, exportJob, sampleTimer, drawFrame, playTimer = null, operationToken = 0;
   let busyWithFile = false, validProject = false, active = true, needsSample = true;
   let pendingCamera, voxelDisplay, displayedOrbitMode, sectionRange, displayedSectionRange;
   let sectionFocus, sectionGeometry;
   let sceneCatalog;
   let motifCatalog;
+  let rigCatalog;
   let activeMaskImage = null;
   let validity = 0;
   let mode = "step", brushArmed = false;
@@ -432,6 +434,9 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     get("playhead").max = total;
     get("playhead").value = requested;
     get("playhead").disabled = total === 0;
+    for (const id of ["play", "step-1", "step-5"]) {
+      if (get(id)) get(id).disabled = total === 0;
+    }
     get("cycle").textContent = requested + " / " + total + shown;
     compareForm.elements.start.max = requested;
     if (compareForm.elements.start.valueAsNumber > requested) compareForm.elements.start.value = requested;
@@ -702,6 +707,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     if (name === "masks") {mapNav.setPan(false); setView("map");}
     syncMasks();
     if (name === "scenes") loadScenes();
+    if (name === "influences") loadRigs().catch(() => {});
     paintSoon();
   }
 
@@ -718,6 +724,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     const orbit = ["3d","caves","voxels"].includes(name);
     map.hidden = name !== "map";
     get("orbit").hidden = !orbit;
+    if (get("clip-wrap")) get("clip-wrap").hidden = !["3d", "caves"].includes(name);
     get("frame-brush").hidden = !["map","3d","caves"].includes(name);
     get("cut").hidden = name !== "section";
     get("orbit-status").hidden = true;
@@ -958,12 +965,27 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     const delta = comparison?.delta;
     const displaysComparison = delta && comparison.width === survey.width && comparison.height === survey.height;
     const source = displaysComparison ? { ...survey, sculpt: new Float32Array(bytes(delta).buffer) } : survey;
-    raster = paint(source, displaysComparison ? "sculpt" : get("layer").value, 315);
+    const layerName = displaysComparison ? "sculpt" : get("layer").value;
+    let overlay = null;
+    if (layerName === "field_mask" && influenceForm) {
+      const f = influenceForm.elements;
+      if (f.field_name?.value) {
+        overlay = {
+          field: f.field_name.value,
+          min: f.field_min.value !== "" ? f.field_min.valueAsNumber : undefined,
+          max: f.field_max.value !== "" ? f.field_max.valueAsNumber : undefined,
+          feather: f.field_feather.value !== "" ? f.field_feather.valueAsNumber : 0,
+          invert: Boolean(f.field_invert.checked),
+        };
+      }
+    }
+    raster = paint(source, layerName, 315, [], overlay);
     paintSoon();
   }
 
   function replace(next, reset = false, scene, confirmedSurvey) {
     if (reset) {
+      stopPlayback();
       sectionFocus = sectionGeometry = undefined;
       get("refuge-cut").hidden = true;
     }
@@ -1038,7 +1060,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     const inf = selectedInfluence && (project?.influences || []).find(i => i.id === selectedInfluence);
     const ev = inf || findSelected();
     if (ev && Number.isFinite(ev.x) && Number.isFinite(ev.z) && (ev.radius ?? 0) > 0) {
-      viewport.setGizmo(ev.x, ev.z, ev.radius, true);
+      viewport.setGizmo(ev.x, ev.z, ev.radius, true, Number.isFinite(ev.bearing) ? ev.bearing : null);
     } else {
       viewport.setGizmo(0, 0, 0, false);
     }
@@ -1058,10 +1080,16 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
         if (found) populateInfluenceForm(influenceForm, found, selectedCycle());
         syncInfluences();
         syncOrbitGizmo();
-        paintSoon();
+        paintLayer();
       },
       onToggleMute(id) {
         commit(toggleInfluenceMute(project, id), undefined, true);
+      },
+      onAdjustRange(id, delta) {
+        const current = (project.influences || []).find(i => i.id === id);
+        if (!current) return;
+        const end = Math.max(current.start_tick, Math.min(512, (current.end_tick ?? current.start_tick + 1) + delta));
+        commit(upsertInfluence({ ...project, revision: 2 }, { ...current, end_tick: end }));
       },
       onDelete(id) {
         if (selectedInfluence === id) selectedInfluence = null;
@@ -1081,6 +1109,12 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     if (terrainFields.sea_level) {
       const sl = project.recipe.sea_level;
       terrainFields.sea_level.value = sl === undefined ? "0" : (sl ?? "");
+    }
+    if (terrainFields.floor) {
+      terrainFields.floor.value = project.floor ?? "";
+    }
+    if (terrainFields.total_cycles) {
+      terrainFields.total_cycles.value = project.total_cycles ?? "";
     }
     for (const name of ["width", "height", "pitch", "substrate"]) terrainFields[name].disabled = Boolean(project.substrate);
     get("remove-height").hidden = !project.substrate;
@@ -1484,6 +1518,28 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     chooseMotif();
   }
 
+  async function loadRigs() {
+    if (rigCatalog) return rigCatalog;
+    rigCatalog = (async () => {
+      const response = await fetch("/api/v1/catalog").then(successful);
+      const data = await response.json();
+      const select = get("rig-select");
+      if (select && Array.isArray(data.rigs)) {
+        for (const rig of data.rigs) {
+          if (!rigs.has(rig.id)) {
+            rigs.set(rig.id, rig);
+            select.add(new Option(rig.title, rig.id));
+          }
+        }
+      }
+      return data.rigs || [];
+    })().catch(error => {
+      rigCatalog = undefined;
+      message(error.message);
+    });
+    return rigCatalog;
+  }
+
   async function loadScenes() {
     sceneCatalog ??= renderScenes();
     try {
@@ -1769,7 +1825,8 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
   influenceForm.onsubmit = e => {
     e.preventDefault();
     try {
-      const spec = readInfluenceForm(influenceForm, identifier);
+      const existing = (project.influences || []).find(i => i.id === influenceForm.elements.id.value.trim());
+      const spec = readInfluenceForm(influenceForm, identifier, existing || null);
       selectedInfluence = spec.id;
       const next = upsertInfluence({ ...project, revision: 2 }, spec);
       commit(next);
@@ -1777,6 +1834,53 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
       message(err.message);
     }
   };
+  influenceForm.addEventListener("input", () => {
+    if (get("layer")?.value === "field_mask") paintLayer();
+    if (viewport && ["3d", "caves"].includes(activeView)) {
+      const e = influenceForm.elements;
+      if (Number.isFinite(e.x.valueAsNumber) && Number.isFinite(e.z.valueAsNumber) && e.radius.valueAsNumber > 0) {
+        viewport.setGizmo(e.x.valueAsNumber, e.z.valueAsNumber, e.radius.valueAsNumber, true, e.bearing.valueAsNumber);
+      }
+    }
+  });
+  if (get("influence-copy-mask")) {
+    get("influence-copy-mask").onclick = () => {
+      if (!selectedInfluence) { message("Sélectionnez d’abord une influence."); return; }
+      const painted = project?.masks?.influence;
+      if (!painted) { message("Peignez d’abord un masque d’influence."); return; }
+      const current = (project.influences || []).find(i => i.id === selectedInfluence);
+      if (!current) return;
+      commit(upsertInfluence({ ...project, revision: 2 }, { ...current, mask: painted }));
+      message("Masque copié sur l’influence sélectionnée.");
+    };
+  }
+  if (get("rig-select")) {
+    get("rig-select").onchange = () => {
+      if (get("rig-apply")) get("rig-apply").disabled = !get("rig-select").value;
+    };
+  }
+  if (get("rig-apply")) {
+    get("rig-apply").onclick = () => {
+      const rig = rigs.get(get("rig-select")?.value);
+      if (!rig || !project) return;
+      const next = structuredClone(project);
+      next.revision = 2;
+      next.total_cycles = rig.total_cycles ?? next.total_cycles;
+      next.recipe = {
+        ...next.recipe,
+        model: rig.model || next.recipe.model || "workbench",
+        substrate: rig.substrate ?? next.recipe.substrate ?? 0,
+        sea_level: rig.sea_level === undefined ? next.recipe.sea_level : rig.sea_level,
+        passes: [],
+      };
+      next.influences = structuredClone(rig.influences || []);
+      next.view = { ...(next.view || {}), cycles: -1 };
+      selectedInfluence = next.influences[0]?.id || null;
+      commit(next);
+      if (selectedInfluence) populateInfluenceForm(influenceForm, next.influences[0], 0);
+      message("Rig « " + rig.title + " » appliqué.");
+    };
+  }
   let orbitPointerDown = null;
   get("orbit").addEventListener("pointerdown", e => {
     orbitPointerDown = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
@@ -2030,7 +2134,7 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     e.preventDefault();
     const shape = grid(project);
     const next = structuredClone(project);
-    const { width, height, pitch, seed, substrate, sea_level } = terrainFields;
+    const { width, height, pitch, seed, substrate, sea_level, floor, total_cycles } = terrainFields;
     if (!next.substrate) {
       Object.assign(next.recipe, { width: width.valueAsNumber, height: height.valueAsNumber, pitch: pitch.valueAsNumber, substrate: Number(substrate.value) });
       const newShape = grid(next);
@@ -2038,6 +2142,16 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     }
     if (sea_level) {
       next.recipe.sea_level = sea_level.value === "" ? null : sea_level.valueAsNumber;
+    }
+    if (floor) {
+      if (floor.value === "") delete next.floor;
+      else if (Number.isFinite(floor.valueAsNumber)) next.floor = floor.valueAsNumber;
+    }
+    if (total_cycles) {
+      if (total_cycles.value === "") delete next.total_cycles;
+      else if (Number.isFinite(total_cycles.valueAsNumber)) {
+        next.total_cycles = Math.max(0, Math.min(512, Math.trunc(total_cycles.valueAsNumber)));
+      }
     }
     next.recipe.variation = seed.valueAsNumber;
     commit(next);
@@ -2177,7 +2291,49 @@ export function mountProjectStudio({ legacyRecipe = () => null, download = defau
     e.preventDefault();
     setPoint(point.map((value, i) => value + direction[i] * survey.pitch * (e.shiftKey ? 10 : 1)));
   });
+  function stopPlayback() {
+    if (playTimer !== null) {
+      clearInterval(playTimer);
+      playTimer = null;
+    }
+    if (get("play")) get("play").setAttribute("aria-pressed", "false");
+  }
+  function stepCycle(delta) {
+    const total = totalCycles(project);
+    if (total <= 0) return false;
+    const cur = project.view.cycles < 0 ? total : Math.min(project.view.cycles, total);
+    const next = Math.max(0, Math.min(total, cur + delta));
+    if (next === cur && delta > 0) return false;
+    updateView({ cycles: next });
+    labelCycle();
+    queueSample(40);
+    return next < total;
+  }
+  if (get("play")) {
+    get("play").onclick = () => {
+      if (playTimer !== null) {
+        stopPlayback();
+        return;
+      }
+      const total = totalCycles(project);
+      if (total <= 0) return;
+      if (selectedCycle() >= total) {
+        updateView({ cycles: 0 });
+        labelCycle();
+      }
+      get("play").setAttribute("aria-pressed", "true");
+      playTimer = setInterval(() => {
+        if (!renderJob && !stepCycle(1)) stopPlayback();
+      }, 650);
+    };
+  }
+  if (get("step-1")) get("step-1").onclick = () => { stopPlayback(); stepCycle(1); };
+  if (get("step-5")) get("step-5").onclick = () => { stopPlayback(); stepCycle(5); };
+  if (get("clip-z")) {
+    get("clip-z").oninput = () => viewport?.setClipZ(get("clip-z").valueAsNumber / 100);
+  }
   get("playhead").oninput = () => {
+    stopPlayback();
     updateView({ cycles: Number(get("playhead").value) });
     labelCycle();
     queueSample(160);

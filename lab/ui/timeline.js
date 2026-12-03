@@ -26,7 +26,7 @@ export function renderInfluenceLanes(
   container,
   influences,
   reports = [],
-  { selectedId = null, totalCycles = 1, onSelect, onToggleMute, onDelete } = {},
+  { selectedId = null, totalCycles = 1, onSelect, onToggleMute, onDelete, onAdjustRange } = {},
 ) {
   container.replaceChildren();
   const reportById = new Map((reports || []).map(r => [r.id, r]));
@@ -72,6 +72,20 @@ export function renderInfluenceLanes(
 
     btn.append(title, meta, badge, barWrap);
 
+    const nudgeMinus = document.createElement("button");
+    nudgeMinus.type = "button";
+    nudgeMinus.className = "influence-nudge";
+    nudgeMinus.textContent = "−4";
+    nudgeMinus.title = "Raccourcir la fenêtre de 4 cycles";
+    nudgeMinus.onclick = () => onAdjustRange?.(inf.id, -4);
+
+    const nudgePlus = document.createElement("button");
+    nudgePlus.type = "button";
+    nudgePlus.className = "influence-nudge";
+    nudgePlus.textContent = "+4";
+    nudgePlus.title = "Étendre la fenêtre de 4 cycles";
+    nudgePlus.onclick = () => onAdjustRange?.(inf.id, 4);
+
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "influence-delete";
@@ -79,7 +93,7 @@ export function renderInfluenceLanes(
     remove.title = "Supprimer cette influence";
     remove.onclick = () => onDelete?.(inf.id);
 
-    li.append(mute, btn, remove);
+    li.append(mute, btn, nudgeMinus, nudgePlus, remove);
     container.append(li);
   }
 }

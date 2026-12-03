@@ -100,7 +100,7 @@ function terrainData(survey) {
       .some(report => report.structures_started !== undefined && report.moved_m3 > 0),
     worldCenter:[(origin?.[0] ?? 0)+width*pitch/2,(low+high)/2,(origin?.[1] ?? 0)+height*pitch/2], unit:1,
     width, height, pitch, elevation, water, pools, cover, caves, hasCaves, detail, plants, heads:floats(survey.water_head), herbs: floats(survey.herbs), flowers: floats(survey.flowers),
-    beach_sand: floats(survey.beach_sand), seaLevel: survey.recipe?.sea_level ?? 0,
+    beach_sand: floats(survey.beach_sand), snow: floats(survey.snow), seaLevel: survey.recipe?.sea_level ?? 0,
     refuges:(survey.settlements?.structures ?? []).filter(b=>b.kind==="refuge"),
     centerY: (low + high) / 2,
     radius: Math.hypot(width * pitch, height * pitch, high - low) / 2,
@@ -224,6 +224,8 @@ function contactGeometry(terrain, interior=false) {
     if (sand > 0) ground = ground.map((v,k)=>v+(sandColor[k]-v)*sand);
     const bloom = normal[1]>0 ? (terrain.flowers?.[i] ?? 0) : 0;
     if (bloom) ground = ground.map((v,k)=>v+([.93,.59,.75][k]-v)*bloom);
+    const snow = normal[1] > 0.25 ? clamp((terrain.snow?.[i] ?? 0) / 0.6, 0, 1) : 0;
+    if (snow > 0.04) ground = ground.map((v, k) => v + ([0.93, 0.96, 0.99][k] - v) * snow);
     if (shadows?.[i] && normal[1]>0) ground = ground.map(v=>v*(1-shadows[i]));
     const head=terrain.water?.[i]>0?(terrain.heads?.[i] ?? elevation[i]+terrain.water[i]):0;
     points.forEach(([x,y,z],j)=>{
@@ -280,6 +282,8 @@ function terrainGeometry(terrain) {
       if (sand > 0) ground = ground.map((v, k) => v + (sandColor[k] - v) * sand);
       const bloom = terrain.flowers?.[cell];
       if (bloom) ground = ground.map((v,k) => v + ([.93,.59,.75][k]-v)*bloom);
+      const snow = clamp((terrain.snow?.[cell] ?? 0) / 0.6, 0, 1);
+      if (snow > 0.04) ground = ground.map((v, k) => v + ([0.93, 0.96, 0.99][k] - v) * snow);
       if (shadows?.[cell]) ground = ground.map(v => v * (1-shadows[cell]));
       const depth = Math.max(water?.[cell] || 0, -elevation[cell]);
       const wet = clamp(depth / 9, 0, 0.85);
@@ -636,6 +640,7 @@ function program(gl) {
     in vec4 shadowCoord;
     uniform vec4 caveCut;
     uniform vec3 cutView;
+    uniform float clipZ;
     out vec4 color;
 
     float sampleShadow(vec4 sc, vec3 n, vec3 sun) {
@@ -659,6 +664,7 @@ function program(gl) {
     }
 
     void main() {
+      if (!flatPass && localPoint.z > clipZ) discard;
       if (flatPass) {
         color = vec4(shade, opacity);
         return;
@@ -819,6 +825,7 @@ export function createTerrainViewport(canvas) {
   let openWater;
   let gizmoMesh;
   let gizmoState = null;
+  let clipFraction = 1.0;
   let flora = [], shapes = {};
   let shaderProgram, skyProg, shadowProg;
   let shadowFbo, shadowTex, shadowReady = false;
@@ -842,16 +849,30 @@ export function createTerrainViewport(canvas) {
       return;
     }
     const segs = 48;
-    const vertices = new Float32Array(segs * stride);
+    const hasBearing = Number.isFinite(gizmoState.bearing);
+    const lines = segs + (hasBearing ? 1 : 0);
+    const vertices = new Float32Array(lines * 2 * stride);
     const lx0 = (gizmoState.worldX - terrain.worldCenter[0]) / terrain.unit;
     const lz0 = (gizmoState.worldZ - terrain.worldCenter[2]) / terrain.unit;
     const r = gizmoState.radius / terrain.unit;
+    const pad = Math.max(0.4, terrain.pitch * 0.15);
+    const ptAt = (lx, lz, color) => [
+      lx, (sampleElevation(terrain, lx, lz) ?? 0) + pad, lz, 0, 1, 0, ...color,
+    ];
     for (let k = 0; k < segs; k++) {
-      const a = (2 * Math.PI * k) / segs;
-      const lx = lx0 + Math.cos(a) * r;
-      const lz = lz0 + Math.sin(a) * r;
-      const h = (sampleElevation(terrain, lx, lz) ?? 0) + Math.max(0.4, terrain.pitch * 0.15);
-      vertices.set([lx, h, lz, 0, 1, 0, 0.98, 0.72, 0.18], k * stride);
+      const a0 = (2 * Math.PI * k) / segs;
+      const a1 = (2 * Math.PI * (k + 1)) / segs;
+      const p0 = ptAt(lx0 + Math.cos(a0) * r, lz0 + Math.sin(a0) * r, [0.98, 0.72, 0.18]);
+      const p1 = ptAt(lx0 + Math.cos(a1) * r, lz0 + Math.sin(a1) * r, [0.98, 0.72, 0.18]);
+      vertices.set(p0, (k * 2) * stride);
+      vertices.set(p1, (k * 2 + 1) * stride);
+    }
+    if (hasBearing) {
+      const rad = (gizmoState.bearing * Math.PI) / 180;
+      const tx = lx0 + Math.sin(rad) * r;
+      const tz = lz0 - Math.cos(rad) * r;
+      vertices.set(ptAt(lx0, lz0, [0.95, 0.97, 0.42]), (segs * 2) * stride);
+      vertices.set(ptAt(tx, tz, [0.95, 0.97, 0.42]), (segs * 2 + 1) * stride);
     }
     gizmoMesh?.destroy();
     const layout = gl.createVertexArray();
@@ -865,7 +886,7 @@ export function createTerrainViewport(canvas) {
     }
     gl.bindVertexArray(null);
     gizmoMesh = {
-      draw() { gl.bindVertexArray(layout); gl.drawArrays(gl.LINE_LOOP, 0, segs); },
+      draw() { gl.bindVertexArray(layout); gl.drawArrays(gl.LINES, 0, lines * 2); },
       destroy() { gl.deleteVertexArray(layout); gl.deleteBuffer(buf); },
     };
   }
@@ -877,7 +898,7 @@ export function createTerrainViewport(canvas) {
     skyVao = gl.createVertexArray();
     uniforms = Object.fromEntries(
       ["view", "projection", "lightVP", "shadowMap", "hasShadow", "waterPass", "flatPass",
-        "fogDensity", "cameraPos", "opacity", "plant", "shiftY", "caveCut", "cutView"]
+        "fogDensity", "cameraPos", "opacity", "plant", "shiftY", "caveCut", "cutView", "clipZ"]
         .map(name => [name, gl.getUniformLocation(shaderProgram, name)]),
     );
     skyUniforms = { cameraTilt: gl.getUniformLocation(skyProg, "cameraTilt") };
@@ -995,6 +1016,8 @@ export function createTerrainViewport(canvas) {
     gl.uniform1i(uniforms.shadowMap, 0);
     gl.uniform1i(uniforms.plant, 0);
     gl.uniform4f(uniforms.caveCut, 0, 0, 0, 0);
+    const clipWorldZ = clipFraction >= 0.99 || !terrain?.height ? 1e9 : clipFraction * terrain.height * terrain.pitch * 0.52;
+    gl.uniform1f(uniforms.clipZ, clipWorldZ);
     gl.uniform1f(uniforms.opacity, 1);
     if (surface) {
       gl.uniform1f(uniforms.shiftY, -terrain.centerY);
@@ -1225,9 +1248,13 @@ export function createTerrainViewport(canvas) {
       else restoreCamera(pose);
       return {hasCaves: terrain.hasCaves,hasRoots:terrain.plants.some(p => p.joints)};
     },
-    setGizmo(worldX, worldZ, radius, active = true) {
-      gizmoState = active ? { worldX, worldZ, radius, active: true } : null;
+    setGizmo(worldX, worldZ, radius, active = true, bearing = null) {
+      gizmoState = active ? { worldX, worldZ, radius, bearing, active: true } : null;
       buildGizmo();
+      resize();
+    },
+    setClipZ(fraction) {
+      clipFraction = Number.isFinite(fraction) ? Math.max(-1, Math.min(1, fraction)) : 1.0;
       resize();
     },
     pick(clientX, clientY) {

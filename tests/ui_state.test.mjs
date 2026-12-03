@@ -5,6 +5,8 @@ import {
   createHistory,
   createThrottledSaver,
   commitState,
+  evaluateDerivedField,
+  evaluateFieldMask,
   listBranches,
   normalizeInfluence,
   redoState,
@@ -78,4 +80,31 @@ test("throttled saver coalesces rapid calls and flushes latest payload", async (
   saver.schedule("c");
   await saver.flush("d");
   assert.deepEqual(saved, ["b", "d"]);
+});
+
+test("client-side derived fields and feathered masks evaluate slope, insolation, snow, and wetness", () => {
+  const survey = {
+    width: 3,
+    height: 3,
+    pitch: 10,
+    elevation: new Float32Array([0, 0, 0, 10, 10, 10, 20, 20, 20]),
+    water: new Float32Array([0, 0, 0, 0, 0.5, 0, 0, 0, 0]),
+    rain: new Float32Array(9).fill(0.5),
+    snow: new Float32Array([0, 0, 0, 0, 0, 0, 1.5, 2.0, 1.5]),
+    water_table: new Float32Array([0, 0, 0, 0, 0.4, 0, 0, 0, 0]),
+    cover: new Uint8Array(36),
+    recipe: { sea_level: 0 },
+  };
+  const slope = evaluateDerivedField(survey, "slope");
+  assert.equal(Math.round(slope[4]), 45);
+  const ins = evaluateDerivedField(survey, "insolation");
+  assert.ok(ins[4] >= 0 && ins[4] <= 1);
+  const snow = evaluateDerivedField(survey, "snow_depth");
+  assert.equal(snow[7], 2.0);
+  const wetness = evaluateDerivedField(survey, "wetness");
+  assert.ok(wetness[4] > wetness[0]);
+
+  const mask = evaluateFieldMask(snow, { field: "snow_depth", min: 1.0, feather: 0.5, invert: false });
+  assert.equal(mask[0], 0);
+  assert.equal(mask[7], 255);
 });

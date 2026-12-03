@@ -897,9 +897,9 @@ dialog h2 {
 
 .influence-lane {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 6px 8px;
   border: 1px solid #c9c8b4;
   border-radius: 6px;
@@ -957,9 +957,47 @@ dialog h2 {
 .badge-pending { background: #efecde; color: #615e51; }
 .badge-stalled { background: #f4d6d1; color: #7e221b; }
 
-.influence-delete {
-  padding: 2px 7px;
-  font-size: 14px;
+.influence-delete,
+.influence-nudge {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.project-rig-bar,
+.project-transport {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+}
+
+.project-rig-bar {
+  margin-bottom: 10px;
+}
+
+.project-rig-bar label {
+  flex: 1;
+}
+
+.project-transport button {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.project-transport [aria-pressed="true"] {
+  background: var(--green);
+  color: #fff7d9;
+  border-color: var(--green);
+}
+
+.project-clip-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.project-clip-label input {
+  width: 84px;
 }
 
 .project-diagnostics {

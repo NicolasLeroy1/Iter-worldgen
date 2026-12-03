@@ -1,4 +1,5 @@
 import { footprintStamp } from "./brushes.js";
+import { evaluateDerivedField, evaluateFieldMask } from "./ui/state.js";
 // All positions use survey metres. The browser only lights and plots measured fields.
 const soils = ["#a9986b", "#ead8a3", "#c7916d", "#786f56", "#aab29e", "#e2dfb6", "#44474e", "#93929b", "#c6ab86", "#c1d9dc", "#a6a29b"];
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
@@ -8,7 +9,9 @@ export const growthLayers = {
   mycelium: { name: "Mycélium", color: "#763d7d", maxDepth: 24 },
   flowers: { name: "Floraison", color: "#b35484", maxDepth: 1 },
   herbs: { name: "Herbacées", color: "#497438", maxDepth: 1 },
-  beach_sand: { name: "Sable de plage", color: "#b78a47", maxDepth: 3 }
+  beach_sand: { name: "Sable de plage", color: "#b78a47", maxDepth: 3 },
+  snow: { name: "Neige / Glace", color: "#5e97b8", maxDepth: 12 },
+  water_table: { name: "Nappe phréatique", color: "#2f7d86", maxDepth: 1 }
 };
 export function layerReading(layer, value) {
   const fraction = layer === "herbs" || layer === "flowers";
@@ -39,7 +42,7 @@ function indexRows(field, width, height, sizeOf) {
 }
 export function unpack(data) {
   for (const key of ["elevation", "ash", "rain", "sections", "sculpt"]) data[key] = new Float32Array(bytes(data[key]).buffer);
-  for (const key of ["water", "erosion", "terrain_detail", "water_detail", ...Object.keys(growthLayers)]) {
+  for (const key of ["water", "erosion", "terrain_detail", "water_detail", "strata_sections", ...Object.keys(growthLayers)]) {
     if (data[key]) data[key] = new Float32Array(bytes(data[key]).buffer);
   }
   if (data.terrain_detail) data.terrainRows = indexRows(data.terrain_detail, data.width, data.height, (v,n) => 7+2*v[n+6]);
@@ -47,7 +50,7 @@ export function unpack(data) {
   data.cover = bytes(data.cover);
   return data;
 }
-export function paint(data, layer, bearing, habitats = []) {
+export function paint(data, layer, bearing, habitats = [], overlay = null) {
   const {
     width: w,
     height: h,
@@ -55,6 +58,10 @@ export function paint(data, layer, bearing, habitats = []) {
     cover,
     pitch
   } = data;
+  const fieldValues = layer === "field_mask" && overlay?.field
+    ? evaluateDerivedField(data, overlay.field)
+    : null;
+  const fieldWeights = fieldValues ? evaluateFieldMask(fieldValues, overlay) : null;
   const palette = habitats.map(zone => rgb(zone.color));
   const growth = growthLayers[layer];
   const growthColor = growth && rgb(growth.color);
@@ -107,11 +114,24 @@ export function paint(data, layer, bearing, habitats = []) {
     if (layer === "relief" && data.beach_sand) color = mix(color, surf, clamp(data.beach_sand[i]*2));
     if (layer === "relief" && data.herbs) color = mix(color, [88,133,61], data.herbs[i]);
     if (layer === "relief" && data.flowers) color = mix(color, [238,150,192], data.flowers[i]);
+    if (layer === "relief" && data.snow?.[i] > 0.05) color = mix(color, [236, 244, 249], clamp(data.snow[i] / 0.8));
     if (layer==="relief" && data.water?.[i]>0.05) color=mix(color,shelf,Math.min(1,data.water[i]/1.5));
     if (layer==="sculpt") color=mix([226,222,199],data.sculpt[i]<0?[152,93,72]:[56,124,120],Math.log1p(Math.abs(data.sculpt[i])*3)/3);
     if (layer === "soil" && biome) color = surfaceMinerals[cover[k + 1]];
     if (layer === "rain") color = mix(dry, flooded, (data.rain[i] - 0.45) / 1.15);
     if (layer === "ash") color = mix(mix(shelf, dry, biome ? 0.65 : 0.1), drift, Math.log1p(data.ash[i] * 12) / 3.2);
+    if (layer === "slope") {
+      const deg = Math.atan(Math.hypot(dx, dz)) * (180 / Math.PI);
+      color = deg < 20 ? mix([172, 191, 146], [224, 179, 98], deg / 20) : mix([224, 179, 98], [156, 62, 54], (deg - 20) / 35);
+    }
+    if (layer === "insolation") {
+      const len = Math.hypot(dx, 1, dz) || 1;
+      const ins = clamp((-dx * -0.35 + 0.72 - dz * 0.597) / (len * Math.hypot(-0.35, 0.72, 0.597)));
+      color = mix([74, 98, 128], [244, 209, 124], ins);
+    }
+    if (layer === "field_mask" && fieldWeights) {
+      color = mix(color, [54, 176, 98], (fieldWeights[i] / 255) * 0.72);
+    }
     const interval = biome ? 12 : 10;
     const dist = Math.abs((height % interval + interval) % interval - interval / 2);
     const ink = biome && height > 3 && interval / 2 - dist < Math.min(1.3, Math.hypot(dx, dz) * pitch * 0.4) ? 0.065 : 0;
@@ -604,6 +624,17 @@ export function section(canvas, data, index, span, { seaFillsCaves = true, showS
     if (data.cover[4 * (i + start)] === 7 && data.elevation[i + start] < 0) {
       ctx.fillStyle = soils[9];
       ctx.fillRect(sx(i), sy(-0.012), step + 0.5, Math.max(1, sy(-1.8) - sy(-0.012)));
+    }
+  }
+  if (data.strata_sections) {
+    const strata = data.strata_sections;
+    for (let n = 0; n + 3 < strata.length; n += 4) {
+      const cellIdx = strata[n];
+      if (cellIdx < start + left || cellIdx >= start + left + width) continue;
+      const lo = Math.max(floor, strata[n + 1]), hi = strata[n + 2], mat = Math.round(strata[n + 3]) - 1;
+      if (hi <= lo || mat < 0 || mat >= soils.length) continue;
+      ctx.fillStyle = soils[mat];
+      ctx.fillRect(sx(cellIdx - start), sy(hi), step + 0.5, Math.max(1, sy(lo) - sy(hi)));
     }
   }
   for (let n = first; n >= 0 && n < end; n += 5) {
