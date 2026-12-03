@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Stroke {
     id: String,
     at: usize,
@@ -36,8 +37,8 @@ pub(super) fn compile(
     ids: &mut HashSet<String>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(Vec<Brush>, Vec<Tick>), String> {
-    if entries.len() > 32 {
-        return Err("A project supports at most 32 strokes".into());
+    if entries.len() > 128 {
+        return Err("A project supports at most 128 strokes".into());
     }
     let mut timeline = vec![Tick::Base; base_ticks];
     let mut brushes = Vec::with_capacity(entries.len());
@@ -82,7 +83,7 @@ pub(super) fn compile(
             }
         };
         if duration > MAX_CYCLES - timeline.len() {
-            return Err("Brush insertion exceeds the 128 cycle project limit".into());
+            return Err(format!("Brush insertion exceeds the {MAX_CYCLES} cycle project limit"));
         }
         let index = brushes.len();
         timeline.splice(

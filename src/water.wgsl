@@ -13,8 +13,9 @@ fn neighbor(p:vec2<u32>,d:u32)->u32 {
 fn flow(@builtin(global_invocation_id) id:vec3<u32>){
     if any(id.xy>=dims.xy){return;}
     let i=id.x+id.y*dims.x;let h=depth[i]+terrain[i].y;var q=vec4<f32>(0);
+    if h<=0.0 {flux[i]=vec4<f32>(0);return;}
     if terrain[i].z>0.0 {for(var d=0u;d<4u;d++){let k=neighbor(id.xy,d);
-        if k!=0xffffffffu && terrain[k].z>0.0 {q[d]=0.18*max(0.0,(terrain[i].x+h)-(terrain[k].x+(depth[k]+terrain[k].y)));}
+        if k!=0xffffffffu && terrain[k].z>0.0 {q[d]=terrain[i].w*max(0.0,(terrain[i].x+h)-(terrain[k].x+(depth[k]+terrain[k].y)));}
     }}
     let total=dot(q,vec4<f32>(1));flux[i]=q*min(1.0,0.5*h/max(1e-30,total));
 }

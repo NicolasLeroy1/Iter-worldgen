@@ -15,6 +15,56 @@ fn sample(document: &Value, cycles: i32) -> Value {
 }
 
 #[test]
+fn planted_import_retains_growth_phase_masks_and_excavated_stems_on_replay() {
+    let mut recipe = recipe();
+    let centre = [100068, 200068];
+    recipe["passes"] = json!([
+        {"kind":"giant_tree","cycles":20,"strength":3,"x":centre[0],"z":centre[1],"radius":64,"bearing":15},
+        {"kind":"herbs","cycles":4,"strength":2,"x":centre[0],"z":centre[1],"radius":64,"bearing":15}
+    ]);
+    let field = vec![10.; 289];
+    let mut influence = vec![255; 289];
+    influence[145] = 0;
+    let doc = json!({
+        "recipe":recipe,
+        "substrate":{"elevation":protocol::floats(&field),"origin":[100000,200000]},
+        "masks":{"influence":STANDARD.encode(influence)},
+        "strokes":[{"id":"interrupt","at":4,"process":{"kind":"herbs","cycles":3,"strength":1,"x":centre[0],"z":centre[1],"radius":64,"bearing":34}}],
+        "events":[{"id":"fell","kind":"excavate","cycle":24,"duration":2,"path":[centre],"radius":9,"depth":1}]
+    });
+    let cycles = [4, 7, 23, 27, 29, 8, 29];
+    let input = cycles
+        .map(|cycle| json!({"project":doc,"cycles":cycle}).to_string())
+        .join("\n");
+    let mut output = Vec::new();
+    project::stream(Cursor::new(input), &mut output).unwrap();
+    let response = std::str::from_utf8(&output).unwrap();
+    let frames: Vec<_> = response
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["survey"].clone())
+        .collect();
+    for (line, cycle) in response.lines().zip(cycles) {
+        let expected = json!({"survey":sample(&doc, cycle)}).to_string();
+        assert!(line == expected, "different replay at cycle {cycle}");
+    }
+    assert_eq!(frames[0]["plants"][0]["cell"], 144);
+    assert_eq!(frames[0]["plants"], frames[1]["plants"]);
+    assert!(
+        frames[2]["plants"][0]["height"].as_f64().unwrap()
+            > frames[0]["plants"][0]["height"].as_f64().unwrap()
+    );
+    assert_eq!(frames[2]["plants"], frames[3]["plants"]);
+    let cover = protocol::unpack(frames[3]["herbs"].as_str().unwrap(), 289).unwrap();
+    assert!(cover[144] > 0.);
+    assert_eq!(cover[145], 0.);
+    assert!(frames[4].get("plants").is_none());
+    assert_eq!(
+        protocol::unpack(frames[4]["herbs"].as_str().unwrap(), 289).unwrap()[144],
+        0.
+    );
+}
+
+#[test]
 fn project_keeps_the_legacy_recipe_surface_and_budgets() {
     let mut recipe = recipe();
     recipe["events"] = json!([
@@ -154,7 +204,7 @@ fn invalid_projects_are_rejected_without_breaking_the_worker() {
         .unwrap_err()
         .contains("mask length"));
     let mut wrong_cycle = valid.clone();
-    wrong_cycle["events"] = json!([{ "id":"late", "kind":"rain", "cycle":129,
+    wrong_cycle["events"] = json!([{ "id":"late", "kind":"rain", "cycle":513,
         "x":0, "z":0, "radius":80, "strength":1,"bearing":0 }]);
     assert!(project::sample(wrong_cycle.clone())
         .unwrap_err()
@@ -336,12 +386,12 @@ fn stroke_bounds_apply_to_the_evolving_timeline() {
     let mut valid = entry.clone();
     valid["at"] = json!(0);
     assert!(project::sample(json!({"recipe":recipe,"strokes":[valid,entry]})).is_err());
-    let too_many = (0..33)
+    let too_many = (0..129)
         .map(|id| json!({"id":id.to_string(),"at":0,"process":brush_pass("fault",1)}))
         .collect::<Vec<_>>();
     assert!(project::sample(json!({"recipe":recipe,"strokes":too_many})).is_err());
     let too_long = (0..3)
-        .map(|id| json!({"id":id.to_string(),"at":0,"process":brush_pass("fault",48)}))
+        .map(|id| json!({"id":id.to_string(),"at":0,"process":brush_pass("fault",256)}))
         .collect::<Vec<_>>();
     assert!(project::sample(json!({"recipe":recipe,"strokes":too_long})).is_err());
 }
@@ -371,4 +421,83 @@ fn interrupted_strike_slip_counts_every_shifted_column_step() {
     assert!(shifted(&early) > 0 && shifted(&early) < shifted(&full));
     assert_eq!(shifted(&resumed), shifted(&full));
     assert_eq!(resumed["elevation"], full["elevation"]);
+}
+
+#[test]
+fn concurrent_ash_and_excavation_are_excluded_from_pass_change() {
+    let mut recipe = recipe();
+    recipe["passes"] =
+        json!([{"kind":"flood","cycles":8,"strength":1,"x":0,"z":0,"radius":80,"bearing":0}]);
+    let document = json!({"recipe":recipe,"substrate":{"elevation":protocol::floats(&[10.;289])},
+        "events":[{"id":"fall","kind":"ash","cycle":3,"x":0,"z":0,"radius":80,"strength":5,"bearing":0},
+                  {"id":"cut","kind":"excavate","cycle":1,"x":0,"z":0,"radius":24,"depth":8,"duration":4}]});
+    let boundary = sample(&document, 3);
+    let fallout = protocol::unpack(boundary["sculpt"].as_str().unwrap(), 289).unwrap();
+    assert!(fallout.iter().copied().fold(0., f32::max) > 1.);
+    let full = sample(&document, -1);
+    let pass = protocol::unpack(full["sculpt"].as_str().unwrap(), 289).unwrap();
+    assert!(pass.iter().all(|v| v.abs() < 0.0001));
+    assert!(full["budgets"][0]["balance_m3"].as_f64().unwrap().abs() < 0.1);
+}
+
+#[test]
+fn complete_excavation_change_survives_interruptions_at_large_world_coordinates() {
+    let cut =
+        json!({"kind":"excavate","path":[[100068,100068]],"duration":4,"radius":12,"depth":16});
+    let mut document = json!({"recipe":recipe(),"substrate":{"elevation":protocol::floats(&[10.;289]),
+        "origin":[100000,100000]}, "strokes":[{"id":"cut","at":0,"process":cut},
+        {"id":"pause","at":2,"process":{"kind":"rain","x":100068,"z":100068,"strength":1,"radius":80,"bearing":0}}]});
+    let mut dated = cut;
+    dated["id"] = json!("dated");
+    dated["cycle"] = json!(0);
+    for stroke in [true, false] {
+        if !stroke {
+            document["strokes"] = json!([]);
+            document["events"] = json!([dated]);
+        }
+        let full = sample(&document, -1);
+        let field = protocol::unpack(full["sculpt"].as_str().unwrap(), 289).unwrap();
+        assert_eq!(field[144], -16.);
+        assert_eq!(full["cycle"], if stroke { 5 } else { 4 });
+    }
+}
+
+#[test]
+fn distant_submetre_corners_preserve_voxel_registration_and_cut_placement() {
+    let mut recipe = recipe();
+    recipe["pitch"] = json!(1.);
+    let document = json!({"recipe":recipe,"substrate":{"elevation":protocol::floats(&[10.;289]),
+        "origin":[9999999.75,-9999999.75]}, "events":[{"kind":"excavate","id":"pin","cycle":0,
+        "x":10000008.25,"z":-9999991.25,"radius":0.5,"depth":3}]});
+    let result = sample(&document, -1);
+    assert_eq!(result["origin"], document["substrate"]["origin"]);
+    let change = protocol::unpack(result["sculpt"].as_str().unwrap(), 289).unwrap();
+    assert_eq!(change[144], -3.);
+    assert_eq!(change.iter().filter(|v| **v != 0.).count(), 1);
+    let bytes = protocol::volume(json!({"project":document,"bottom":8,"top":9,"vertical_pitch":1}))
+        .unwrap();
+    let boundary = bytes.windows(2).position(|pair| pair == b"\n\n").unwrap() + 2;
+    assert!(std::str::from_utf8(&bytes[..boundary])
+        .unwrap()
+        .contains("space origin: (10000000.25,8.5,-9999999.25)"));
+    assert_eq!(bytes[boundary + 144], 0);
+    assert_ne!(bytes[boundary + 145], 0);
+}
+
+#[test]
+fn public_commands_preserve_versioned_project_inputs_and_reject_unknown_revisions() {
+    let mut document = json!({"format":"iter-worldgen-project","revision":1,"recipe":recipe(),
+        "events":[{"kind":"excavate","id":"pit","duration":3,"cycle":0,"x":0,"z":0,"radius":12,"depth":6}]});
+    let expected = sample(&document, -1);
+    assert_eq!(protocol::sample(document.clone()).unwrap(), expected);
+    assert_eq!(
+        protocol::sample(json!({"recipe":document})).unwrap(),
+        expected
+    );
+    assert_eq!(
+        protocol::sample(json!({"project":document,"cycles":1})).unwrap(),
+        sample(&document, 1)
+    );
+    document["revision"] = json!(99);
+    assert!(protocol::sample(document).is_err());
 }

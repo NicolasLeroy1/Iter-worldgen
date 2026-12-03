@@ -5,7 +5,7 @@ use std::{
 };
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage="iter-worldgen {sample|bank|surge|ash|rain|coast|rock|support|acoustic|volume|project-sample} [input.json|-] [output|-]\nRead a JSON request on stdin. volume writes raw NRRD. Use info for capabilities.";
+    let usage="iter-worldgen {sample|bank|surge|ash|rain|coast|rock|support|acoustic|volume|project-sample|project-tile|project-validate} [input.json|-] [output|-]\nRead a JSON request on stdin. volume writes raw NRRD. Use info for capabilities.";
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!("{usage}");
         return Ok(());
@@ -19,7 +19,9 @@ fn run() -> Result<(), String> {
             "{}",
             serde_json::json!({"engine":"iter-worldgen","version":env!("CARGO_PKG_VERSION"),"protocol":1,"project_protocol":2,
             "gpu_flood_compiled":cfg!(feature="gpu"),"materials":iter_worldgen::recipe::MATERIALS,
-            "cohesion":iter_worldgen::recipe::HARDNESS,"field_precision":"float32","volume_format":"NRRD0005"})
+            "cohesion":iter_worldgen::recipe::HARDNESS,"field_precision":"float32","volume_format":"NRRD0005","voxel_window":true,"voxel_bricks":true,
+            "adaptive_octree":true,"pass_resolution_m":true,"water_compartments":true,
+            "voxel_materials":iter_worldgen::voxel::material_names()})
         );
         return Ok(());
     }
@@ -45,6 +47,8 @@ fn run() -> Result<(), String> {
     let bytes = match args[0].as_str() {
         "volume" => protocol::volume(request)?,
         "sample" => serde_json::to_vec(&protocol::sample(request)?).unwrap(),
+        "project-validate" => serde_json::to_vec(&project::validate(request)?).unwrap(),
+        "project-tile" => serde_json::to_vec(&project::tile(request)?).unwrap(),
         "project-sample" => serde_json::to_vec(&project::sample(request)?).unwrap(),
         "rain" => serde_json::to_vec(&iter_worldgen::rain::simulate(request)?).unwrap(),
         "ash" => serde_json::to_vec(&iter_worldgen::environment::ash(request)?).unwrap(),

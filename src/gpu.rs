@@ -22,8 +22,16 @@ async fn run(g: &mut Grid, bed: &[f32], source: &[f32], ticks: usize) -> Result<
         })
     };
     let storage = BufferUsages::STORAGE;
+    let (steps, factor) = crate::water::timestep(g.pitch);
     let domain: Vec<[f32; 4]> = (0..bed.len())
-        .map(|i| [bed[i], source[i], g.active[i] as u8 as f32, 0.])
+        .map(|i| {
+            [
+                bed[i],
+                source[i] / steps as f32,
+                g.active[i] as u8 as f32,
+                factor,
+            ]
+        })
         .collect();
     let geom = buffer("terrain", bytemuck::cast_slice(&domain), storage);
     let depth = buffer(
@@ -88,19 +96,24 @@ async fn run(g: &mut Grid, bed: &[f32], source: &[f32], ticks: usize) -> Result<
         })
     };
     let groups = [group(&flow), group(&gather)];
-    let mut commands = device.create_command_encoder(&CommandEncoderDescriptor::default());
-    for _ in 0..ticks {
-        for (pipe, bindings) in [(&flow, &groups[0]), (&gather, &groups[1])] {
-            let mut pass = commands.begin_compute_pass(&ComputePassDescriptor::default());
-            pass.set_pipeline(pipe);
-            pass.set_bind_group(0, bindings, &[]);
-            pass.dispatch_workgroups(
-                (g.width as u32).div_ceil(8),
-                (g.height as u32).div_ceil(8),
-                1,
-            );
+    for first in (0..ticks * steps).step_by(128) {
+        let mut commands = device.create_command_encoder(&CommandEncoderDescriptor::default());
+        for _ in 0..(ticks * steps - first).min(128) {
+            for (pipe, bindings) in [(&flow, &groups[0]), (&gather, &groups[1])] {
+                let mut pass = commands.begin_compute_pass(&ComputePassDescriptor::default());
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, bindings, &[]);
+                pass.dispatch_workgroups(
+                    (g.width as u32).div_ceil(8),
+                    (g.height as u32).div_ceil(8),
+                    1,
+                );
+            }
         }
+        queue.submit(Some(commands.finish()));
+        device.poll(Maintain::Wait);
     }
+    let mut commands = device.create_command_encoder(&CommandEncoderDescriptor::default());
     commands.copy_buffer_to_buffer(&depth, 0, &read, 0, size);
     queue.submit(Some(commands.finish()));
     let slice = read.slice(..);

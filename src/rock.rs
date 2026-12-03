@@ -24,6 +24,9 @@ fn dims(w: usize, h: usize, p: f32) -> Result<usize, String> {
 pub fn density(request: Value) -> Result<Value, String> {
     let s: Body = serde_json::from_value(request).map_err(|e| e.to_string())?;
     let n = dims(s.width, s.height, s.pitch)?;
+    if !s.origin.iter().all(|v| v.is_finite()) || !s.sea_level.is_finite() {
+        return Err("Invalid rock origin or sea level".into());
+    }
     let mut cols = unpack(&s.columns, n * 3)?;
     let mut spans = Vec::with_capacity(n);
     let mut values = Vec::new();
@@ -84,6 +87,9 @@ pub fn support(request: Value) -> Result<Value, String> {
         contacts: String,
     }
     let s: Input = serde_json::from_value(request).map_err(|e| e.to_string())?;
+    if !s.max_span.is_finite() || s.max_span < 0. {
+        return Err("Invalid rock support max span".into());
+    }
     let n = dims(s.width, s.height, s.pitch)?;
     let c = unpack(&s.contacts, n * 3)?;
     let mut distance = vec![usize::MAX; n];

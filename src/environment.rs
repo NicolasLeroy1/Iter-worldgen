@@ -21,50 +21,77 @@ pub fn deposit(depth: &mut [f32], width: usize, origin: [f32; 2], pitch: f32, p:
     let dir = Vec2::from(p.direction).normalize_or_zero();
     let mut load = p.volume;
     let mut exported = 0.;
-    let settling = 1. - (-f64::from(pitch / p.length)).exp();
-    let centre = (Vec2::from(p.source) - Vec2::from(origin)) / pitch;
-    for step in 0..512 {
-        if load <= p.volume * 1e-8 {
-            break;
-        }
-        let distance = step as f32 + 0.5;
-        let at = centre + dir * distance;
-        let radius = 1.5 + distance * 0.26;
+    let length = f64::from(p.length);
+    let cell = f64::from(pitch);
+    let stride = (cell / 2.).clamp(length / 64., length / 12.);
+    let settling = 1. - (-stride / length).exp();
+    let centre = (glam::DVec2::from(p.source.map(f64::from))
+        - glam::DVec2::from(origin.map(f64::from)))
+        / cell;
+    let direction = dir.as_dvec2();
+    let mut distance = 0.5 * stride;
+    while load > p.volume * 1e-8 {
+        let at = centre + direction * (distance / cell);
+        let radius = (0.06 * length + 0.26 * distance) / cell;
+        distance += stride;
         let parcel = load * settling;
         load -= parcel;
-        if at.x + radius < 0.
-            || at.y + radius < 0.
-            || at.x - radius > width as f32 - 1.
-            || at.y - radius > height as f32 - 1.
-        {
+        let lower = (at - radius - 0.5).ceil();
+        let upper = (at + radius + 0.5).floor();
+        if upper.x < 0. || upper.y < 0. || lower.x >= width as f64 || lower.y >= height as f64 {
             exported += parcel;
             continue;
         }
-        let mut cells = Vec::new();
-        let mut total = 0.;
-        let first = (at - Vec2::splat(radius)).floor().as_ivec2();
-        let last = (at + Vec2::splat(radius)).ceil().as_ivec2();
-        for z in first.y..=last.y {
-            for x in first.x..=last.x {
-                let d = at - Vec2::new(x as f32, z as f32);
-                let w = 1. - d.length_squared() / (radius * radius);
-                if w <= 0. {
+        let mut weights = Vec::new();
+        let mut inside = 0.;
+        for z in lower.y.max(0.) as usize..=(upper.y as usize).min(height - 1) {
+            for x in lower.x.max(0.) as usize..=(upper.x as usize).min(width - 1) {
+                let centre = glam::DVec2::new(x as f64, z as f64) - at;
+                let lo = (centre - 0.5).max(glam::DVec2::splat(-radius));
+                let hi = (centre + 0.5).min(glam::DVec2::splat(radius));
+                let extent = hi - lo;
+                if extent.min_element() <= 0. {
                     continue;
                 }
-                let w = f64::from(w * w);
-                total += w;
-                if x >= 0 && z >= 0 && (x as usize) < width && (z as usize) < height {
-                    cells.push((z as usize * width + x as usize, w));
+                let samples = (extent / (0.20 * radius))
+                    .ceil()
+                    .max(glam::DVec2::ONE)
+                    .as_uvec2();
+                let mut weight = 0.;
+                for j in 0..samples.y {
+                    for k in 0..samples.x {
+                        let pos = lo
+                            + (glam::DVec2::new(f64::from(k), f64::from(j)) + 0.5) * extent
+                                / samples.as_dvec2();
+                        weight += (1. - pos.length_squared() / radius.powi(2)).max(0.).powi(2);
+                    }
+                }
+                weight *= extent.x * extent.y / f64::from(samples.x * samples.y);
+                if weight > 0. {
+                    inside += weight;
+                    weights.push((z * width + x, weight));
                 }
             }
         }
-        let mut inside = 0.;
-        for (i, w) in cells {
-            let v = parcel * w / total;
-            depth[i] += (v / f64::from(pitch).powi(2)) as f32;
-            inside += v;
+        // Integral of (1-r²/R²)² over its disk. On a clipped footprint, the
+        // missing share of the kernel leaves the chart with its ash.
+        let clipped = at.x - radius < -0.5
+            || at.y - radius < -0.5
+            || at.x + radius > width as f64 - 0.5
+            || at.y + radius > height as f64 - 0.5;
+        let total = if clipped {
+            inside.max(std::f64::consts::PI * radius * radius / 3.)
+        } else {
+            inside
+        };
+        if total > 0. {
+            for (i, w) in weights {
+                depth[i] += (parcel * w / (total * cell * cell)) as f32;
+            }
+            exported += parcel * (1. - inside / total);
+        } else {
+            exported += parcel;
         }
-        exported += parcel - inside;
     }
     exported + load
 }
@@ -91,8 +118,11 @@ pub fn ash(request: Value) -> Result<Value, String> {
     for p in &s.plumes {
         if !(1. ..=8192.).contains(&p.length)
             || !(0. ..=1e12).contains(&p.volume)
+            || !p.direction.iter().all(|v| v.is_finite())
             || Vec2::from(p.direction).length() < 0.1
-            || p.source.iter().any(|v| v.abs() > 65536.)
+            || p.source
+                .iter()
+                .any(|v| !v.is_finite() || v.abs() > crate::recipe::WORLD_LIMIT as f32)
         {
             return Err("Invalid plume".into());
         }
@@ -188,6 +218,8 @@ pub fn acoustic(request: Value) -> Result<Value, String> {
         || s.source[1] >= h - 1
         || s.source.contains(&0)
         || !(1..=512).contains(&s.cycles)
+        || !s.pitch.is_finite()
+        || !s.wavelength.is_finite()
         || s.pitch <= 0.
         || s.wavelength < s.pitch
     {

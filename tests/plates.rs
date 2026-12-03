@@ -1,4 +1,5 @@
 use iter_worldgen::{
+    ecology::{Plant, Species},
     grid::Grid,
     process::replay,
     recipe::{Kind, Pass},
@@ -60,6 +61,27 @@ fn transform_offsets_both_flanks_and_preserves_a_complete_geological_column() {
     grid.ash[east] = 0.75;
     grid.roots[east] = 0.1;
     grid.mycelium[east] = 0.2;
+    grid.ecology.sand = vec![0.; grid.bed.len()];
+    grid.ecology.sand[east] = 0.5;
+    grid.ecology.herbs = vec![0.; grid.bed.len()];
+    grid.ecology.herbs[east] = 0.8;
+    grid.ecology.plants.insert(
+        east,
+        Plant {
+            id: "test-stem".into(),
+            offset_m: [0.; 2],
+            cap_profile: Vec::new(),
+            crown: None,
+            collar_ground_m: None,
+            form: iter_worldgen::recipe::Form::Natural,
+            species: Species::Tree,
+            height: 23.,
+            radius: 5.,
+            bearing: 9,
+            variant: 1,
+            stage: 2,
+        },
+    );
     grid.caves[east] = vec![[1., 4.], [8., 10.]];
     grid.original = grid.heights();
     grid.water[east] = 6.;
@@ -76,6 +98,10 @@ fn transform_offsets_both_flanks_and_preserves_a_complete_geological_column() {
     assert_eq!(grid.ash[north], 0.75);
     assert_eq!(grid.roots[north], 0.1);
     assert_eq!(grid.mycelium[north], 0.2);
+    assert_eq!(grid.ecology.plants[&north].height, 23.);
+    assert!(!grid.ecology.plants.contains_key(&east));
+    assert_eq!(grid.ecology.herbs[north], 0.8);
+    assert_eq!(grid.ecology.sand[north], 0.5);
     assert_eq!(grid.caves[north], [[1., 4.], [8., 10.]]);
     assert_eq!(grid.original[north] + grid.displacement[north], 20.);
     assert_eq!(

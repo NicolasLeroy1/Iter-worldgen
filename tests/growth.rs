@@ -130,3 +130,18 @@ fn root_heave_and_fungal_mat_have_distinct_footprints_and_respond_to_substrate()
             > 150
     );
 }
+
+#[test]
+fn removing_the_bed_removes_embedded_tissue_once() {
+    let mut grid = iter_worldgen::grid::Grid::empty(17, 17, 4.);
+    grid.roots[144] = 3.;
+    grid.mycelium[144] = 1.;
+    grid.roots[145] = 2.;
+    assert_eq!(grid.detach_bed(144, 2.), 2.);
+    assert_eq!((grid.roots[144], grid.mycelium[144]), (1.5, 0.5));
+    assert_eq!(grid.detach_bed(144, 200.), 98.);
+    assert_eq!(
+        (grid.roots[144], grid.mycelium[144], grid.roots[145]),
+        (0., 0., 2.)
+    );
+}
