@@ -324,72 +324,104 @@ pub(crate) fn raster(
     living: bool,
 ) -> Result<Vec<u8>, String> {
     let n = count(origin, size, spacing)?;
+    let [ox, oz] = g.world_origin(true);
+    let pitch = f64::from(g.pitch);
+    let mut data = vec![0u8; n];
+    let slice_stride = size[0] * size[1];
+    let workers = if size[2] >= 8 && n >= 8192 {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .clamp(1, 8)
+            .min(size[2])
+    } else {
+        1
+    };
+    let rows_per_chunk = size[2].div_ceil(workers).max(1);
+    let chunk_bytes = rows_per_chunk * slice_stride;
+    let mut has_cavities = false;
+
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for (chunk_idx, out_chunk) in data.chunks_mut(chunk_bytes).enumerate() {
+            let z_start = chunk_idx * rows_per_chunk;
+            let z_len = out_chunk.len() / slice_stride;
+            handles.push(scope.spawn(move || {
+                let mut local_cavities = false;
+                for dz in 0..z_len {
+                    let z = z_start + dz;
+                    let pz = origin[2] + z as f64 * spacing[2];
+                    let row = ((pz - oz) / pitch).floor();
+                    if row < 0. || row >= g.height as f64 {
+                        continue;
+                    }
+                    for x in 0..size[0] {
+                        let px = origin[0] + x as f64 * spacing[0];
+                        let col = ((px - ox) / pitch).floor();
+                        if col < 0. || col >= g.width as f64 {
+                            continue;
+                        }
+                        let i = row as usize * g.width + col as usize;
+                        let column = detail::Column::at(g, i, px, pz);
+                        let surface = column.layers.top();
+                        let [cx, cz] = column::corner(g, i);
+                        let pools = if living {
+                            g.pools
+                                .at(i, px - cx, pz - cz)
+                                .map(|p| p.collect::<Vec<_>>())
+                        } else {
+                            None
+                        };
+                        let head = g.top(i) as f64 + f64::from(g.water[i]);
+                        let grass = g.ecology.cover_at(i, px - cx, pz - cz)[0];
+                        let seam = g.minerals.seams.get(&i).map(|s| s.profile(g, i));
+                        for j in 0..size[1] {
+                            let y = origin[1] + j as f64 * spacing[1];
+                            let mut m = column.material(g, i, y);
+                            if let Some(material) =
+                                seam.as_ref().and_then(|s| s.material(DVec3::new(px, y, pz), m))
+                            {
+                                m = material;
+                            }
+                            let wet = |y| {
+                                pools.as_ref().map_or_else(
+                                    || g.water[i] > 0. && y > surface && y <= head,
+                                    |p| p.iter().any(|&(bottom, head, _)| bottom <= y && y < head),
+                                )
+                            };
+                            if living && m == 0 && wet(y) {
+                                m = WATER;
+                            } else if living && m == 0 && y < surface {
+                                m = CAVITY_AIR;
+                                local_cavities = true;
+                            } else if living && m == 0 && y > surface {
+                                if g.is_below_sea(y) {
+                                    m = WATER;
+                                } else if y <= surface + 0.65 * f64::from(grass) {
+                                    m = HERBS;
+                                }
+                            }
+                            out_chunk[(dz * size[1] + j) * size[0] + x] = m;
+                        }
+                    }
+                }
+                local_cavities
+            }));
+        }
+        for handle in handles {
+            if let Ok(found) = handle.join() {
+                has_cavities |= found;
+            }
+        }
+    });
+
     let mut tile = Tile {
         origin: origin.into(),
         size,
         step: spacing.into(),
-        data: vec![0; n],
+        data,
         cap: None,
         cavern: false,
     };
-    let mut has_cavities = false;
-    let [ox, oz] = g.world_origin(true);
-    let pitch = f64::from(g.pitch);
-
-    for z in 0..size[2] {
-        let pz = origin[2] + z as f64 * spacing[2];
-        let row = ((pz - oz) / pitch).floor();
-        if row < 0. || row >= g.height as f64 {
-            continue;
-        }
-        for x in 0..size[0] {
-            let px = origin[0] + x as f64 * spacing[0];
-            let col = ((px - ox) / pitch).floor();
-            if col < 0. || col >= g.width as f64 {
-                continue;
-            }
-            let i = row as usize * g.width + col as usize;
-            let column = detail::Column::at(g, i, px, pz);
-            let surface = column.layers.top();
-            let [cx, cz] = column::corner(g, i);
-            let pools = if living {
-                g.pools
-                    .at(i, px - cx, pz - cz)
-                    .map(|p| p.collect::<Vec<_>>())
-            } else {
-                None
-            };
-            let head = g.top(i) as f64 + f64::from(g.water[i]);
-            let grass = g.ecology.cover_at(i, px - cx, pz - cz)[0];
-            let seam = g.minerals.seams.get(&i).map(|s| s.profile(g,i));
-            for j in 0..size[1] {
-                let y = origin[1] + j as f64 * spacing[1];
-                let mut m = column.material(g, i, y);
-                if let Some(material) = seam.as_ref().and_then(|s| s.material(DVec3::new(px,y,pz),m)) {
-                    m = material;
-                }
-                let wet = |y| {
-                    pools.as_ref().map_or_else(
-                        || g.water[i] > 0. && y > surface && y <= head,
-                        |p| p.iter().any(|&(bottom, head, _)| bottom <= y && y < head),
-                    )
-                };
-                if living && m == 0 && wet(y) {
-                    m = WATER;
-                } else if living && m == 0 && y < surface {
-                    m = CAVITY_AIR;
-                    has_cavities = true;
-                } else if living && m == 0 && y > surface {
-                    if g.is_below_sea(y) {
-                        m = WATER;
-                    } else if y <= surface + 0.65 * f64::from(grass) {
-                        m = HERBS;
-                    }
-                }
-                tile.data[(z * size[1] + j) * size[0] + x] = m;
-            }
-        }
-    }
     if living {
         tile.plants(g);
         tile.settlements(g);

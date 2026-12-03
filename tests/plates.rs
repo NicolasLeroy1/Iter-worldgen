@@ -74,6 +74,7 @@ fn transform_offsets_both_flanks_and_preserves_a_complete_geological_column() {
             crown: None,
             collar_ground_m: None,
             form: iter_worldgen::recipe::Form::Natural,
+            biome_type: None,
             species: Species::Tree,
             height: 23.,
             radius: 5.,

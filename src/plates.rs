@@ -220,7 +220,7 @@ fn shear(
     let mut shifted = 0;
     let mut moved_settlements: std::collections::HashMap<usize, [f64; 2]> =
         std::collections::HashMap::new();
-    let track_settlements = !g.settlements.centres.is_empty();
+    let track_settlements = !g.settlements.centres.is_empty() || !g.props.is_empty();
     for lane in 1..=max_lane {
         lanes.ring(g, core_length + lane, lane, &mut ring);
         let weight = ring
@@ -291,6 +291,12 @@ fn shear(
                 }
             }
         }
+        for p in &mut g.props {
+            if let Some([dx, dz]) = cell_of(p.x, p.z).and_then(|i| moved_settlements.get(&i)) {
+                p.x += dx;
+                p.z += dz;
+            }
+        }
     }
     shifted
 }
@@ -314,6 +320,8 @@ fn reverse_columns(g: &mut Grid, indices: &[usize]) {
         g.lava.swap(a, b);
         g.sediment.swap(a, b);
         g.ash.swap(a, b);
+        g.snow.swap(a, b);
+        g.water_table.swap(a, b);
         g.strata.swap(a, b);
         g.rock.swap(a, b);
         g.cohesion.swap(a, b);

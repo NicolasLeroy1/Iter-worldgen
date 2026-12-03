@@ -380,7 +380,7 @@ impl Recipe {
         if !(1..=2).contains(&self.revision)
             || !matches!(self.model.as_str(), "workbench" | "massif")
             || self.variation > i32::MAX as u32
-            || self.substrate > 2
+            || self.substrate > 4
         {
             return Err("Unknown model, variation, substrate or recipe revision".into());
         }

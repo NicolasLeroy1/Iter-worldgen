@@ -179,10 +179,30 @@ fn add_growth_fields(survey: &mut Value, g: &Grid) {
         ("herbs", &g.ecology.herbs),
         ("flowers", &g.ecology.flowers),
         ("beach_sand", &g.ecology.sand),
+        ("snow", &g.snow),
+        ("water_table", &g.water_table),
     ] {
         if field.iter().any(|&v| v > 0.) {
             survey[name] = json!(floats(field));
         }
+    }
+    if !g.props.is_empty() {
+        survey["props"] = json!(g.props);
+    }
+    let mut strata_sections: Vec<f32> = Vec::new();
+    for (i, layers) in g.strata.iter().enumerate() {
+        if layers.len() > 1 {
+            let mut y = g.bed[i];
+            for &(mat, thick) in layers {
+                if thick > 0.01 {
+                    strata_sections.extend_from_slice(&[i as f32, y, y + thick, f32::from(mat)]);
+                    y += thick;
+                }
+            }
+        }
+    }
+    if !strata_sections.is_empty() {
+        survey["strata_sections"] = json!(floats(&strata_sections));
     }
 }
 #[derive(Deserialize)]

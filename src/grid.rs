@@ -1,6 +1,20 @@
 use crate::recipe::{hash, noise, smooth, Recipe, Weather, HARDNESS, MATERIALS};
 use std::f32::consts::PI;
 
+/// Procedural physical scatter prop positioned in world metres.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Prop {
+    pub id: String,
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub radius_m: f32,
+    pub height_m: f32,
+    pub bearing: f32,
+    pub seed: u32,
+}
+
 /// Cell-centred columns in metres. Stratigraphy and dissolved intervals travel with the bed.
 #[derive(Clone)]
 pub struct Grid {
@@ -22,6 +36,9 @@ pub struct Grid {
     pub(crate) strata: Vec<Vec<(u8, f32)>>,
     pub rain: Vec<f32>,
     pub water: Vec<f32>,
+    pub snow: Vec<f32>,
+    pub water_table: Vec<f32>,
+    pub props: Vec<Prop>,
     pub(crate) pools: crate::water::compartments::WaterField,
     /// Equivalent embedded organic thickness in metres, carried by the ground column.
     pub roots: Vec<f32>,
@@ -71,6 +88,9 @@ impl Grid {
             strata: vec![Vec::new(); n],
             rain: vec![0.; n],
             water: vec![0.; n],
+            snow: vec![0.; n],
+            water_table: vec![0.; n],
+            props: Vec::new(),
             pools: Default::default(),
             roots: vec![0.; n],
             mycelium: vec![0.; n],
@@ -150,6 +170,13 @@ impl Grid {
                             1.2 - 0.6 * t,
                         )
                     }
+                    3 => (0., 0, 0.6),
+                    4 => {
+                        let span = ((w.min(h) as f32) * p * 0.5).max(64.);
+                        let r_norm = x.hypot(z) / span + 0.14 * f;
+                        let plateau = 1. - smooth(0.36, 0.58, r_norm);
+                        (8. + 16. * plateau + 2.5 * f, 5, 0.55)
+                    }
                     _ => (-12. + 2. * f, 6, 0.6),
                 }
             };
@@ -161,6 +188,15 @@ impl Grid {
                 m.cohesion
             });
             g.weathering[i] = mat.map_or(1., |m| m.weathering);
+            if r.model != "massif" && r.substrate == 4 {
+                let span = ((w.min(h) as f32) * p * 0.5).max(64.);
+                let r_norm = x.hypot(z) / span + 0.14 * f;
+                let plateau = 1. - smooth(0.36, 0.58, r_norm);
+                if plateau > 0.05 {
+                    g.deposit_layer(i, 5, 6. * plateau);
+                    g.deposit_layer(i, 7, 10. * plateau);
+                }
+            }
         }
         g
     }
@@ -237,10 +273,10 @@ impl Grid {
             }
         }
         self.initial_ash.clone_from(&self.ash);
-        self.sediment.clone_from(&self.ash);
         for (i, &ash) in self.ash.iter().enumerate() {
             if ash > 0. {
-                self.strata[i] = vec![(11, ash)];
+                self.sediment[i] += ash;
+                self.strata[i].push((11, ash));
             }
         }
         self.original = self.heights();

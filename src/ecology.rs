@@ -28,11 +28,31 @@ pub struct Plant {
     pub collar_ground_m: Option<f32>,
     #[serde(skip_serializing_if = "Form::natural")]
     pub form: Form,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub biome_type: Option<&'static str>,
     pub height: f32,
     pub radius: f32,
     pub bearing: u32,
     pub variant: u32,
     pub stage: u8,
+}
+
+pub(crate) fn classify_tree_biome(g: &Grid, i: usize, ground_m: f32) -> &'static str {
+    let wet = g.water.get(i).copied().unwrap_or(0.) > 0.08
+        || g.water_table.get(i).copied().unwrap_or(0.) > 0.45;
+    let snowy = g.snow.get(i).copied().unwrap_or(0.) > 0.02;
+    let cold_alt = ground_m > g.sea_level.unwrap_or(0.) + 120.;
+    if wet {
+        "wetland"
+    } else if snowy || cold_alt {
+        "conifer"
+    } else if g.sediment.get(i).copied().unwrap_or(0.) < 0.25
+        && g.rain.get(i).copied().unwrap_or(1.) < 0.7
+    {
+        "pioneer"
+    } else {
+        "broadleaf"
+    }
 }
 
 #[derive(Clone, Default)]
@@ -368,6 +388,7 @@ pub(crate) fn grow_plants(
             .get(&i)
             .is_some_and(|p| p.offset_m != offset_m);
         let collar = g.local_surface(i, offset_m);
+        let biome_type = (species == Species::Tree).then(|| classify_tree_biome(g, i, collar));
         let germinate = || {
             planted += 1;
             Plant {
@@ -378,6 +399,7 @@ pub(crate) fn grow_plants(
                 crown: None,
                 collar_ground_m: Some(collar),
                 form: Form::Natural,
+                biome_type,
                 height: 0.,
                 radius: 0.,
                 bearing: if structural {

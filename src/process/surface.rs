@@ -171,13 +171,19 @@ impl Terrain {
             let [x, z] = rect.center();
             let c = Column::at(g, i, cx + x, cz + z);
             let m = c.material(g, i, c.layers.bed.next_down());
-            let (hardness, weather) = g
+            let (mut hardness, weather) = g
                 .substrate
                 .as_ref()
                 .filter(|_| m > 0 && m != g.rock[i] + 1)
                 .map_or((g.cohesion[i], g.weathering[i]), |s| {
                     (s.cohesion(m), s.weathering(m))
                 });
+            if let Some(&(top_mat, _)) = c.strata.last() {
+                if let Some(&h) = crate::recipe::HARDNESS.get(usize::from(top_mat.saturating_sub(1)))
+                {
+                    hardness = 0.8 * hardness + 0.2 * h;
+                }
+            }
             let herb = f64::from(g.ecology.cover_at(i, x, z)[0]);
             let tissue = (c.layers.roots + c.layers.mycelium).min(1.0);
             let mut eff_hardness = (f64::from(hardness) + 0.30 * herb + 0.40 * tissue).clamp(0., 1.);
@@ -463,7 +469,10 @@ impl Terrain {
             contributing = self
                 .sites
                 .iter()
-                .map(|s| s.rain * s.weight * s.rect.area())
+                .map(|s| {
+                    let surface_water = f64::from(g.water[s.cell]).min(2.0);
+                    (s.rain + 0.25 * surface_water) * s.weight * s.rect.area()
+                })
                 .collect();
             // Priority-Flood fills local pits so runoff spills toward outlets instead of
             // terminating dead in depressions.

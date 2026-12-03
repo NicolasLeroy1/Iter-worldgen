@@ -1,4 +1,5 @@
 //! Concurrent Markovian world influences, derived field masks, and physical landscape couplings.
+mod tools;
 use crate::{
     ecology,
     grid::Grid,
@@ -13,6 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
+use tools::{PropSelector, ToolParams};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +28,9 @@ pub enum DerivedField {
     SoilThickness,
     LavaThickness,
     Regolith,
+    Insolation,
+    SnowDepth,
+    Wetness,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -72,6 +77,18 @@ pub enum InfluenceKind {
     OrographicRain,
     CoastalDrift,
     RockCollapse,
+    Spring,
+    Drain,
+    Dam,
+    Weather,
+    Snow,
+    Glacier,
+    Wildfire,
+    StormSurge,
+    SeismicFatigue,
+    Quarry,
+    Wall,
+    Scatter,
 }
 
 impl InfluenceKind {
@@ -83,6 +100,18 @@ impl InfluenceKind {
             "orographic_rain" => Ok(Self::OrographicRain),
             "coastal_drift" => Ok(Self::CoastalDrift),
             "rock_collapse" => Ok(Self::RockCollapse),
+            "spring" => Ok(Self::Spring),
+            "drain" => Ok(Self::Drain),
+            "dam" => Ok(Self::Dam),
+            "weather" => Ok(Self::Weather),
+            "snow" => Ok(Self::Snow),
+            "glacier" => Ok(Self::Glacier),
+            "wildfire" => Ok(Self::Wildfire),
+            "storm_surge" => Ok(Self::StormSurge),
+            "seismic_fatigue" => Ok(Self::SeismicFatigue),
+            "quarry" => Ok(Self::Quarry),
+            "wall" => Ok(Self::Wall),
+            "scatter" => Ok(Self::Scatter),
             other => serde_json::from_value::<Kind>(Value::String(other.to_string()))
                 .map(Self::Pass)
                 .map_err(|_| format!("Unsupported influence kind '{other}'")),
@@ -97,6 +126,18 @@ impl InfluenceKind {
             Self::OrographicRain => "orographic_rain",
             Self::CoastalDrift => "coastal_drift",
             Self::RockCollapse => "rock_collapse",
+            Self::Spring => "spring",
+            Self::Drain => "drain",
+            Self::Dam => "dam",
+            Self::Weather => "weather",
+            Self::Snow => "snow",
+            Self::Glacier => "glacier",
+            Self::Wildfire => "wildfire",
+            Self::StormSurge => "storm_surge",
+            Self::SeismicFatigue => "seismic_fatigue",
+            Self::Quarry => "quarry",
+            Self::Wall => "wall",
+            Self::Scatter => "scatter",
             Self::Pass(kind) => match kind {
                 Kind::Fault => "fault",
                 Kind::Convergence => "convergence",
@@ -133,13 +174,21 @@ impl InfluenceKind {
     pub fn default_phase_order(&self) -> i32 {
         match self {
             Self::Pass(Kind::Fault | Kind::Convergence | Kind::Rift | Kind::Transform) => -30,
+            Self::SeismicFatigue => -28,
             Self::Excavate
             | Self::RockCollapse
+            | Self::Quarry
             | Self::Pass(Kind::Vent | Kind::Karst | Kind::Talus) => -25,
+            Self::Dam | Self::Weather => -20,
+            Self::Glacier => -18,
             Self::Rain | Self::Ash | Self::OrographicRain => -15,
+            Self::Snow => -12,
+            Self::Spring => -10,
+            Self::Drain => -5,
             Self::Pass(Kind::Runoff | Kind::Flood | Kind::Wind | Kind::Resonance | Kind::Ward) => {
                 0
             }
+            Self::StormSurge => 5,
             Self::CoastalDrift | Self::Pass(Kind::Beach | Kind::Dune) => 10,
             Self::Pass(
                 Kind::Roots
@@ -151,7 +200,10 @@ impl InfluenceKind {
                 | Kind::Succession
                 | Kind::Crystal,
             ) => 20,
+            Self::Scatter => 25,
+            Self::Wall => 28,
             Self::Pass(Kind::Building | Kind::Town | Kind::Port | Kind::Farm | Kind::Road) => 30,
+            Self::Wildfire => 35,
             Self::Pass(Kind::Ruin) => 40,
         }
     }
@@ -171,6 +223,12 @@ fn default_strength() -> f64 {
 }
 fn default_max_span() -> f32 {
     12.0
+}
+fn default_evaporation() -> f32 {
+    0.05
+}
+fn default_snowline_m() -> f32 {
+    80.0
 }
 
 #[derive(Clone, Deserialize)]
@@ -244,6 +302,12 @@ pub struct Influence {
     pub shelter: Option<[f32; 2]>,
     #[serde(default = "default_max_span")]
     pub max_span: f32,
+    #[serde(default = "default_evaporation")]
+    pub evaporation: f32,
+    #[serde(default = "default_snowline_m")]
+    pub snowline_m: f32,
+    #[serde(default)]
+    pub prop_kind: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -283,6 +347,18 @@ pub(crate) enum InfluenceOp {
     OrographicRain(OrographicParams),
     CoastalDrift(CoastalParams),
     RockCollapse(CollapseParams),
+    Spring(ToolParams),
+    Drain(ToolParams),
+    Dam(ToolParams),
+    Weather(ToolParams),
+    Snow(ToolParams),
+    Glacier(ToolParams),
+    Wildfire(ToolParams),
+    StormSurge(ToolParams),
+    SeismicFatigue(ToolParams),
+    Quarry(ToolParams),
+    Wall(ToolParams),
+    Scatter(ToolParams),
 }
 
 pub(crate) struct PlannedInfluence {
@@ -511,6 +587,61 @@ pub(crate) fn compile(
                     max_span: spec.max_span,
                 })
             }
+            InfluenceKind::Spring
+            | InfluenceKind::Drain
+            | InfluenceKind::Dam
+            | InfluenceKind::Weather
+            | InfluenceKind::Snow
+            | InfluenceKind::Glacier
+            | InfluenceKind::Wildfire
+            | InfluenceKind::StormSurge
+            | InfluenceKind::SeismicFatigue
+            | InfluenceKind::Quarry
+            | InfluenceKind::Wall
+            | InfluenceKind::Scatter => {
+                if !spec.evaporation.is_finite()
+                    || !(0. ..=1.).contains(&spec.evaporation)
+                    || !spec.snowline_m.is_finite()
+                    || !(-32768. ..=32768.).contains(&spec.snowline_m)
+                    || !(0. ..=1600.).contains(&spec.radius)
+                    || !(0.05..=8.).contains(&spec.strength)
+                    || spec.height_m.is_some_and(|h| !h.is_finite() || !(0.5..=500.).contains(&h))
+                    || spec.depth.is_some_and(|d| !d.is_finite() || !(0.2..=200.).contains(&d))
+                {
+                    return Err(format!("Invalid {} influence parameters", kind.name()));
+                }
+                if matches!(kind, InfluenceKind::Dam | InfluenceKind::Wall) && spec.radius < 4. {
+                    return Err(format!("{} influence requires radius >= 4 m", kind.name()));
+                }
+                let params = ToolParams {
+                    x: spec.x,
+                    z: spec.z,
+                    radius: spec.radius as f32,
+                    strength: spec.strength as f32,
+                    bearing,
+                    height_m: spec.height_m.unwrap_or(if kind == InfluenceKind::Dam { 8. } else { 3.5 }),
+                    depth: spec.depth.unwrap_or(6.),
+                    evaporation: spec.evaporation,
+                    snowline_m: spec.snowline_m,
+                    prop_kind: PropSelector::parse(spec.prop_kind.as_deref())?,
+                    seed: spec.specimen_seed.unwrap_or(1337),
+                };
+                match kind {
+                    InfluenceKind::Spring => InfluenceOp::Spring(params),
+                    InfluenceKind::Drain => InfluenceOp::Drain(params),
+                    InfluenceKind::Dam => InfluenceOp::Dam(params),
+                    InfluenceKind::Weather => InfluenceOp::Weather(params),
+                    InfluenceKind::Snow => InfluenceOp::Snow(params),
+                    InfluenceKind::Glacier => InfluenceOp::Glacier(params),
+                    InfluenceKind::Wildfire => InfluenceOp::Wildfire(params),
+                    InfluenceKind::StormSurge => InfluenceOp::StormSurge(params),
+                    InfluenceKind::SeismicFatigue => InfluenceOp::SeismicFatigue(params),
+                    InfluenceKind::Quarry => InfluenceOp::Quarry(params),
+                    InfluenceKind::Wall => InfluenceOp::Wall(params),
+                    InfluenceKind::Scatter => InfluenceOp::Scatter(params),
+                    _ => unreachable!(),
+                }
+            }
         };
 
         planned.push(PlannedInfluence {
@@ -597,6 +728,11 @@ pub fn compute_derived_field(g: &Grid, field: DerivedField) -> Vec<f32> {
         DerivedField::SoilThickness => g.sediment.clone(),
         DerivedField::LavaThickness => g.lava.clone(),
         DerivedField::Regolith => g.weathering.clone(),
+        DerivedField::Insolation => (0..n).map(|i| tools::cell_insolation(g, i)).collect(),
+        DerivedField::SnowDepth => g.snow.clone(),
+        DerivedField::Wetness => (0..n)
+            .map(|i| (g.water_table[i] + 0.45 * g.water[i].min(2.) + 0.35 * g.rain[i]).clamp(0., 1.))
+            .collect(),
     }
 }
 
@@ -666,7 +802,7 @@ fn resolve_mask(
     Some(out)
 }
 
-fn spatial_weight(g: &Grid, i: usize, cx: f32, cz: f32, radius: f32, mask: Option<&[u8]>) -> f32 {
+pub(super) fn spatial_weight(g: &Grid, i: usize, cx: f32, cz: f32, radius: f32, mask: Option<&[u8]>) -> f32 {
     if !g.active[i] {
         return 0.;
     }
@@ -1096,6 +1232,77 @@ pub(crate) fn step_influence(
             delta_activity = collapsed;
             needs_post_assess = true;
         }
+        InfluenceOp::Spring(params) => {
+            let vol = tools::apply_spring(grid, params, mask.as_deref());
+            runtime.accum_a += vol;
+            delta_activity = vol;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Drain(params) => {
+            let vol = tools::apply_drain(grid, params, mask.as_deref());
+            runtime.accum_a += vol;
+            delta_activity = vol;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Dam(params) => {
+            let vol = tools::apply_dam(grid, &plan.id, params, mask.as_deref());
+            runtime.accum_a += vol;
+            delta_activity = vol;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Weather(params) => {
+            let vol = tools::apply_weather(grid, params, mask.as_deref());
+            runtime.accum_a += vol;
+            delta_activity = vol;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Snow(params) => {
+            let vol = tools::apply_snow(grid, params, mask.as_deref());
+            runtime.accum_a += vol;
+            delta_activity = vol;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Glacier(params) => {
+            let vol = tools::apply_glacier(grid, params, mask.as_deref());
+            runtime.accum_a += vol;
+            delta_activity = vol;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Wildfire(params) => {
+            let area_burned = tools::apply_wildfire(grid, params, mask.as_deref());
+            runtime.accum_a += area_burned;
+            delta_activity = area_burned;
+            needs_post_assess = true;
+        }
+        InfluenceOp::StormSurge(params) => {
+            let moved = tools::apply_storm_surge(grid, params, mask.as_deref());
+            runtime.accum_a += moved;
+            delta_activity = moved;
+            needs_post_assess = true;
+        }
+        InfluenceOp::SeismicFatigue(params) => {
+            let shaken = tools::apply_seismic_fatigue(grid, params, mask.as_deref());
+            runtime.accum_a += shaken;
+            delta_activity = shaken;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Quarry(params) => {
+            let cut = tools::apply_quarry(grid, params, mask.as_deref());
+            runtime.accum_a += cut;
+            delta_activity = cut;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Wall(params) => {
+            let count = tools::apply_wall(grid, &plan.id, params, mask.as_deref());
+            runtime.accum_a += count;
+            delta_activity = count;
+            needs_post_assess = true;
+        }
+        InfluenceOp::Scatter(params) => {
+            let added = tools::apply_scatter(grid, params, mask.as_deref());
+            runtime.accum_a += added;
+            delta_activity = added;
+        }
     }
 
     if delta_activity > 1e-6 {
@@ -1155,6 +1362,18 @@ pub(crate) fn format_report(
         InfluenceKind::OrographicRain => json!({ "moisture_added": runtime.accum_a }),
         InfluenceKind::CoastalDrift => json!({ "drift_moved_m3": runtime.accum_a }),
         InfluenceKind::RockCollapse => json!({ "collapsed_void_m3": runtime.accum_a }),
+        InfluenceKind::Spring => json!({ "spring_discharge_m3": runtime.accum_a }),
+        InfluenceKind::Drain => json!({ "drained_m3": runtime.accum_a }),
+        InfluenceKind::Dam => json!({ "dam_built_m3": runtime.accum_a }),
+        InfluenceKind::Weather => json!({ "weathered_m3": runtime.accum_a }),
+        InfluenceKind::Snow => json!({ "snow_volume_m3": runtime.accum_a }),
+        InfluenceKind::Glacier => json!({ "glacial_moved_m3": runtime.accum_a }),
+        InfluenceKind::Wildfire => json!({ "burned_m2": runtime.accum_a }),
+        InfluenceKind::StormSurge => json!({ "surge_moved_m3": runtime.accum_a }),
+        InfluenceKind::SeismicFatigue => json!({ "seismic_moved_m3": runtime.accum_a }),
+        InfluenceKind::Quarry => json!({ "quarried_m3": runtime.accum_a }),
+        InfluenceKind::Wall => json!({ "wall_segments": runtime.accum_a }),
+        InfluenceKind::Scatter => json!({ "props_scattered": runtime.accum_a }),
     };
 
     json!({

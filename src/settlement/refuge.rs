@@ -416,6 +416,7 @@ pub(super) fn advance(state: &mut Settlements, d: &Domain, op: &Pass, rate: f64)
         width_m: PATH_WIDTH,
         stage: 0,
         damage: 0.,
+        traffic: 0.,
         work: 0.,
     });
 }

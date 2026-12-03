@@ -90,6 +90,10 @@ pub(crate) struct GradePlan {
     pub(crate) ready: bool,
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.
+}
+
 #[derive(Clone, Serialize)]
 pub struct Route {
     pub id: String,
@@ -101,6 +105,8 @@ pub struct Route {
     pub width_m: f64,
     pub stage: u8,
     pub damage: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub traffic: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) grading: Option<RoadGrade>,
     #[serde(skip)]
@@ -785,6 +791,7 @@ impl Settlements {
                 width_m: width,
                 stage: 0,
                 damage: 0.,
+                traffic: 0.,
                 work: 0.,
             });
         }
@@ -822,14 +829,13 @@ impl Settlements {
             return;
         }
         let own = &self.centres[index];
-        if self
-            .routes
-            .iter()
-            .any(|r| r.centre_id == own.id && r.target_centre_id.is_some())
-        {
+        let has_viable_route = self.routes.iter().any(|r| {
+            r.centre_id == own.id && r.target_centre_id.is_some() && r.damage < 0.65
+        });
+        if has_viable_route {
             return;
         }
-        // A newly built street can give an isolated district a viable entrance.
+        // A newly built street or damaged crossing can warrant an alternate detour.
         // Re-running the same search on every unchanged construction tick adds no access.
         if own.last_access_size == Some(self.routes.len()) {
             return;
@@ -1219,6 +1225,11 @@ pub(crate) fn assess(g: &mut Grid) {
                 .max(washed_out / 3.);
         }
         road.damage = road.damage.max(worst.min(1.));
+        if road.stage >= 2 && road.damage < 0.35 {
+            road.traffic = (road.traffic + 0.1).min(10.0);
+        } else if road.damage >= 0.55 {
+            road.traffic = (road.traffic * 0.5).max(0.0);
+        }
     }
     harbour::sound(g, &mut state);
     g.settlements = state;
@@ -1236,6 +1247,11 @@ pub(crate) fn cell_armor(g: &Grid, i: usize) -> f32 {
         f64::from(pz) + (wz - f64::from(g.origin[1])),
     );
     let pad = f64::from(g.pitch) * 0.5;
+    if g.settlements.structures.iter().any(|b| {
+        b.damage < 0.7 && b.kind == "wall" && b.contains(pt, pad)
+    }) {
+        return 0.96;
+    }
     if g.settlements.structures.iter().any(|b| {
         b.damage < 0.7 && !matches!(b.kind, "field" | "fishing_boat" | "cargo_boat") && b.contains(pt, pad)
     }) {
@@ -1256,6 +1272,51 @@ pub(crate) fn cell_armor(g: &Grid, i: usize) -> f32 {
         return 0.65;
     }
     0.
+}
+
+pub(crate) fn add_wall_segment(
+    g: &mut Grid,
+    centre_id: &str,
+    id: &str,
+    origin: [f64; 3],
+    dims: [f64; 3],
+    bearing: f64,
+) {
+    let [x, base_m, z] = origin;
+    let [width_m, length_m, height_m] = dims;
+    if !g.settlements.centres.iter().any(|c| c.id == centre_id) {
+        g.settlements.centres.push(Centre {
+            id: centre_id.to_owned(),
+            kind: "wall",
+            x,
+            z,
+            attempt: 0,
+            credit: 0.,
+            last_access_size: None,
+        });
+    }
+    if g.settlements.structures.iter().any(|s| s.id == id) {
+        return;
+    }
+    g.settlements.structures.push(Structure {
+        id: id.to_owned(),
+        centre_id: centre_id.to_owned(),
+        kind: "wall",
+        x,
+        z,
+        base_m,
+        width_m,
+        length_m,
+        height_m,
+        crop: None,
+        accessible: None,
+        bearing,
+        stage: 2,
+        damage: 0.,
+        work: 1.,
+        original_ground: base_m,
+        grading: None,
+    });
 }
 
 #[cfg(test)]

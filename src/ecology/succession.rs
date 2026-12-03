@@ -130,6 +130,7 @@ pub(crate) fn advance(g: &mut Grid, op: &Pass, weights: &[f32], seed: u32) -> (u
             crown: None,
             collar_ground_m: Some(ground),
             form: Form::Natural,
+            biome_type: Some(super::classify_tree_biome(g, cell, ground)),
             height: 0.85,
             radius: 0.25,
             bearing: key % 360,
